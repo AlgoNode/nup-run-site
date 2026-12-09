@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>./nup.run - Node(ly) UPdater</title>
+<meta name="description" content="One-line installers for NodeUp, the Nodely updater that installs an Algorand node release only after your validator authorizes it.">
+<link rel="icon" href="/nodely.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/site.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/" aria-label="nup.run home">
+    <img src="/nodely.svg" alt="" width="40" height="40">
+    <span class="wordmark"><span class="name"><span class="dot">./</span>nup.run</span><span class="by">Node(ly) UPdater</span></span>
+  </a>
+  <a class="gh" href="https://github.com/AlgoNode/nodely-updater" aria-label="NodeUp on GitHub" title="NodeUp on GitHub">
+    <svg viewBox="0 0 16 16" width="32" height="32" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+  </a>
+</header>
+
+<main>
+  <p class="lede">Validator-authorized upgrades for Algorand nodes. Your node installs a new <code>algod</code> only after an admin majority approves that exact build on-chain and your validator books a window for it.</p>
+  <p class="network" data-network="@NETWORK@"><span class="live" aria-hidden="true"></span>@NETWORK_LABEL@ · gate app <code>@APP_ID@</code></p>
+
+  <div class="tabs" role="tablist" aria-label="Platform">
+    <button role="tab" id="t-linux" aria-controls="p-linux" aria-selected="true">Ubuntu / Debian</button>
+    <button role="tab" id="t-macos" aria-controls="p-macos" aria-selected="false" tabindex="-1">macOS</button>
+    <button role="tab" id="t-windows" aria-controls="p-windows" aria-selected="false" tabindex="-1">Windows FUNC</button>
+  </div>
+
+  <div role="tabpanel" id="p-linux" aria-labelledby="t-linux">
+    <div class="term"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div class="term-line"><pre><code><span class="k">curl</span> -fsSL https://nup.run/install.sh | <span class="k">sudo bash</span></code></pre><button class="copy" type="button" aria-label="Copy command">Copy</button></div></div>
+    <p class="fine">DEB package, FUNC or a standalone node, including WSL. Installs a five-minute systemd timer.</p>
+  </div>
+  <div role="tabpanel" id="p-macos" aria-labelledby="t-macos" hidden>
+    <div class="term"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div class="term-line"><pre><code><span class="k">curl</span> -fsSL https://nup.run/install.sh | <span class="k">sudo bash</span></code></pre><button class="copy" type="button" aria-label="Copy command">Copy</button></div></div>
+    <p class="fine">Homebrew or FUNC node, Intel or Apple Silicon. Installs a five-minute LaunchDaemon.</p>
+  </div>
+  <div role="tabpanel" id="p-windows" aria-labelledby="t-windows" hidden>
+    <div class="term"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div class="term-line"><pre><code><span class="k">irm</span> https://nup.run/install.ps1 | <span class="k">iex</span></code></pre><button class="copy" type="button" aria-label="Copy command">Copy</button></div></div>
+    <p class="fine">Elevated Windows PowerShell 5.1 or newer, native FUNC node. Registers a five-minute task as SYSTEM.</p>
+  </div>
+
+  <p class="needs">Run it on the host of a running, synced validator with an active participation key. The installer shows every step and asks for automated or custom setup before it changes anything.</p>
+
+  <nav class="links">
+    <a href="https://github.com/AlgoNode/nodely-updater/blob/v@VERSION@/OPERATIONS.md">Guides &amp; documentation</a>
+    <a href="https://github.com/AlgoNode/nodely-updater/blob/v@VERSION@/SCENARIOS.md">Upgrade scenarios</a>
+  </nav>
+
+  <details class="card">
+    <summary>Options</summary>
+    <p>Pass options after <code>bash -s --</code>, for example <code>curl -fsSL https://nup.run/install.sh | sudo bash -s -- --plan</code>. On Windows: <code>&amp; ([scriptblock]::Create((irm https://nup.run/install.ps1))) -Plan</code>.</p>
+    <table>
+      <thead><tr><th>macOS / Linux</th><th>Windows</th><th>Effect</th></tr></thead>
+      <tbody>
+        <tr><td><code>--plan</code></td><td><code>-Plan</code></td><td>Check the node and print the plan without changing anything</td></tr>
+        <tr><td><code>--yes</code></td><td><code>-Yes</code></td><td>Automated setup without prompting</td></tr>
+        <tr><td><code>--telemetry off</code></td><td><code>-Telemetry off</code></td><td>Leave Nodely telemetry off; the local log is the only progress record</td></tr>
+        <tr><td><code>--delegate falcon</code></td><td><code>-Delegate falcon</code></td><td>Falcon-1024 delegate instead of an Ed25519 Pera Wallet account</td></tr>
+        <tr><td><code>--expiry 1y</code></td><td><code>-Expiry 1y</code></td><td>How long the delegated authority lasts: <code>90d</code>, <code>1y</code> or <code>2y</code></td></tr>
+        <tr><td><code>--token HEX</code></td><td><code>-Token HEX</code></td><td>Ignored; kept for older one-liners</td></tr>
+      </tbody>
+    </table>
+  </details>
+
+  <details class="card">
+    <summary>What the installer does</summary>
+    <ol>
+      <li>Checks the host tools, then finds the running validator and proves it is synced with an active participation key registered on chain.</li>
+      <li>Downloads the NodeUp release this site was built from and checks its checksum list, and its signature against the pinned release key when GnuPG is installed.</li>
+      <li>Replaces any previous installation and writes the node profile for the account that runs the job.</li>
+      <li>Enables Nodely telemetry, unless you turn it off.</li>
+      <li>Creates the upgrade delegate wallet and prints its 25 words and a QR code for Pera Wallet.</li>
+      <li>Prints the payment QR and waits while your validator owner wallet funds the grant.</li>
+      <li>Registers the five-minute job and removes its download and scratch files.</li>
+    </ol>
+    <p>After that your node polls the gate every five minutes. An upgrade starts only for a release the admins approved and your delegate booked, and the updater checks the downloaded files, their signatures and the restarted node before it reports success.</p>
+  </details>
+
+  <details class="card">
+    <summary>Check before you run it</summary>
+    <p>The scripts here are copies of the tagged release <a href="https://github.com/AlgoNode/nodely-updater/releases/tag/v@VERSION@">v@VERSION@</a>, which is signed by <code>security@nodely.io</code>, fingerprint <code>B13C 12D9 898E 128C 1136 B022 931A B1B1 1249 1E63</code>. The hashes scrolling at the bottom of this page are the SHA-256 digests of the files served here.</p>
+    <ul>
+      <li><a href="/install.sh">install.sh</a> and <a href="/install.ps1">install.ps1</a>: pass this network's gate to the installers and check their digests</li>
+      <li><a href="/install-macos.sh">install-macos.sh</a>, <a href="/install-linux.sh">install-linux.sh</a>, <a href="/install-windows.ps1">install-windows.ps1</a>: the installers</li>
+      <li><a href="/SHA256SUMS">SHA256SUMS</a>: checksums of every file on this site</li>
+    </ul>
+  </details>
+</main>
+
+<footer>
+  <div class="ticker" role="img" aria-label="SHA-256 digests of the files on this site">
+    <div class="ticker-track" aria-hidden="true">@TICKER@@TICKER@</div>
+  </div>
+  <p class="foot">NodeUp v@VERSION@ · AGPL-3.0 · <a href="https://nodely.io">Nodely</a></p>
+</footer>
+<script src="/site.js"></script>
+</body>
+</html>
