@@ -1,7 +1,7 @@
 // What the chain says about one node: members and their grants, delegate B, the Réti assignment, and its booking.
-import { address, hex, short } from '../chain'
+import { address, equal, hex, short } from '../chain'
 import { type Chain, isSmall, live, type Node, shareText } from './find'
-import { equal, smallMarker } from './layout'
+import { smallMarker } from './layout'
 
 export function utcWindow(start: bigint, end: bigint): string {
   const d = (s: bigint) => new Date(Number(s) * 1000)

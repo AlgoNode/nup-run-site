@@ -20,6 +20,8 @@ type Builders = typeof import('../src/gov/build')
 type Tx = typeof import('../src/tx')
 let b: Builders
 let tx: Tx
+let bytes: typeof import('../src/chain')
+let contract: typeof import('../src/contract')
 let appId = 0
 const algod = new algosdk.Algodv2('', ledger ?? 'http://127.0.0.1:1')
 const acct = () => algosdk.generateAccount()
@@ -48,7 +50,7 @@ async function global(key: Uint8Array): Promise<Uint8Array | null> {
   const kv = app.params?.globalState?.find((s) => Buffer.from(s.key).equals(Buffer.from(key)))
   return kv ? kv.value.bytes : null
 }
-const vKey = (i: number) => tx.concat([tx.utf8('v'), tx.itob(i)])
+const vKey = (i: number) => bytes.concat([bytes.utf8('v'), bytes.itob(i)])
 /** Builds through the app, checks the review, simulates and submits; returns the build and the confirmed events. */
 async function act(who: algosdk.Account, a: Parameters<Builders['build']>[0]) {
   const review = await b.build(a, addr(who))
@@ -143,6 +145,8 @@ describe.skipIf(!run)('governor-votes on a private ledger', () => {
     g.__NUP__ = { ...(g.__NUP__ as object), appId: String(appId), algod: ledger, network: 'private' }
     b = await import('../src/gov/build')
     tx = await import('../src/tx')
+    bytes = await import('../src/chain')
+    contract = await import('../src/contract')
     void empty
   }, 60_000)
 
@@ -159,7 +163,7 @@ describe.skipIf(!run)('governor-votes on a private ledger', () => {
       expect(r.sim.failure).toBeUndefined()
       expect(row(r.review, 'Tally after this vote')).toContain(`${i + 1} approve · needs 3 of 5`)
     }
-    expect(algosdk.encodeAddress((await global(tx.concat([tx.utf8('u'), tx.itob(0)]))) as Uint8Array)).toBe(
+    expect(algosdk.encodeAddress((await global(bytes.concat([bytes.utf8('u'), bytes.itob(0)]))) as Uint8Array)).toBe(
       addr(attester),
     )
   })
@@ -176,18 +180,18 @@ describe.skipIf(!run)('governor-votes on a private ledger', () => {
     const first = await act(s0, { method: 'approveRelease', args: [t1, m1] })
     // CLI parity: approveRelease references t<target> then H<target>, with 20 minimum fees.
     expect(first.review.txns[0]?.applicationCall?.boxes.map((x) => Buffer.from(x.name).toString('hex'))).toEqual([
-      Buffer.from(b.box('t', t1)).toString('hex'),
-      Buffer.from(b.box('H', t1)).toString('hex'),
+      Buffer.from(contract.releaseKey(t1)).toString('hex'),
+      Buffer.from(contract.holdKey(t1)).toString('hex'),
     ])
     expect(first.review.txns[0]?.fee).toBe(20_000n)
     await act(s1, { method: 'approveRelease', args: [t1, m1] })
     const rej = await act(s4, { method: 'reject', args: [t1, m1] })
     // CLI parity (tests/governance.sh method_refs): reject references H<target>; its slot is "-" ‖ release ballot.
     expect(rej.review.txns[0]?.applicationCall?.boxes.map((x) => Buffer.from(x.name).toString('hex'))).toEqual([
-      Buffer.from(b.box('H', t1)).toString('hex'),
+      Buffer.from(contract.holdKey(t1)).toString('hex'),
     ])
     const ballot = b.releaseBallot(seq, t1, m1)
-    expect(await global(vKey(4))).toEqual(tx.concat([tx.utf8('-'), ballot]))
+    expect(await global(vKey(4))).toEqual(bytes.concat([bytes.utf8('-'), ballot]))
     expect(await global(vKey(0))).toEqual(ballot)
     const third = await act(s2, { method: 'approveRelease', args: [t1, m1] })
     expect(row(third.review, 'Tally after this vote')).toBe('3 approve · 1 reject · needs 4 of 5')
@@ -209,7 +213,7 @@ describe.skipIf(!run)('governor-votes on a private ledger', () => {
     expect(hold.sim.failure).toBeUndefined()
     expect(hold.review.txns[0]?.payment?.amount).toBe(31_700n)
     expect(hold.review.txns[1]?.applicationCall?.boxes.map((x) => Buffer.from(x.name).toString('hex'))).toEqual([
-      Buffer.from(b.box('H', t2)).toString('hex'),
+      Buffer.from(contract.holdKey(t2)).toString('hex'),
     ])
     const blocked = await act(s0, { method: 'approveRelease', args: [t2, m2] })
     expect(blocked.review.refusal).toContain('release on hold')
@@ -236,8 +240,8 @@ describe.skipIf(!run)('governor-votes on a private ledger', () => {
     // A vote about another release ends the running hold: the call references both hold tables.
     const reject = await act(s2, { method: 'reject', args: [t1, m1] })
     expect(reject.review.txns[0]?.applicationCall?.boxes.map((x) => Buffer.from(x.name).toString('hex'))).toEqual([
-      Buffer.from(b.box('H', t1)).toString('hex'),
-      Buffer.from(b.box('H', t2)).toString('hex'),
+      Buffer.from(contract.holdKey(t1)).toString('hex'),
+      Buffer.from(contract.holdKey(t2)).toString('hex'),
     ])
     expect(row(reject.review, 'Ends your hold')).toContain('ends the hold you placed')
     expect(reject.sim.events.map((e) => e.name)).toEqual(['HoldEnded', 'Rejected'])
@@ -246,7 +250,7 @@ describe.skipIf(!run)('governor-votes on a private ledger', () => {
     expect(s3hold.review.txns[0]?.payment?.amount).toBe(31_700n)
     const withdraw = await act(s3, { method: 'withdrawVote', args: [] })
     expect(withdraw.review.txns[0]?.applicationCall?.boxes.map((x) => Buffer.from(x.name).toString('hex'))).toEqual([
-      Buffer.from(b.box('H', t1)).toString('hex'),
+      Buffer.from(contract.holdKey(t1)).toString('hex'),
     ])
     expect(withdraw.review.txns[0]?.fee).toBe(20_000n)
     expect(withdraw.sim.events.map((e) => e.name)).toEqual(['HoldEnded', 'VoteWithdrawn'])

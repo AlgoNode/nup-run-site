@@ -2,14 +2,13 @@
 // Every group is rebuilt from fresh chain state inside TxFlow's build callback, then simulated before signing.
 import algosdk from 'algosdk'
 import { useCallback, useMemo, useState } from 'react'
-import { hex, short } from '../chain'
+import { equal, hex, short } from '../chain'
 import { cfg } from '../config'
 import { useSession } from '../session'
 import { suggested } from '../tx'
 import { type Built, TxFlow } from '../ui/TxFlow'
 import { bookingGroup, bookingInput, cancelGroup, cancelInput, Refusal } from './build'
 import { type Chain, findNative, findReti, isSmall, live, type Node, type Release, readChain } from './find'
-import { equal } from './layout'
 import { utcWindow } from './NodeCard'
 import { liveSource } from './source'
 

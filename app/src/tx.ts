@@ -6,6 +6,7 @@
 import { sha512_256 } from '@noble/hashes/sha2.js'
 import { decode, decodeMulti, encode, IntMode } from 'algorand-msgpack'
 import algosdk from 'algosdk'
+import { concat, utf8 } from './chain'
 import { cfg } from './config'
 import arc56 from './generated/Updater.arc56.json'
 import { getSession } from './session'
@@ -170,7 +171,7 @@ export function eventDecoder(arc: { events?: EventJson[] }): (log: Uint8Array) =
     const tuple = algosdk.ABIType.from(`(${e.args.map((a) => a.type).join(',')})`) as algosdk.ABITupleType
     const sig = `${e.name}(${e.args.map((a) => a.type).join(',')})`
     // The ARC-28 signature has no return type, unlike a method selector.
-    const selector = sha512_256(new TextEncoder().encode(sig)).slice(0, 4)
+    const selector = sha512_256(utf8(sig)).slice(0, 4)
     return { ...e, tuple, selector }
   })
   return (log) => {
@@ -252,21 +253,3 @@ export async function submit(signed: Uint8Array[]): Promise<Submitted> {
   const res = await algosdk.waitForConfirmation(algod, txid, 8)
   return { txid, round: Number(res.confirmedRound) }
 }
-
-export function concat(parts: Uint8Array[]): Uint8Array {
-  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0))
-  let at = 0
-  for (const p of parts) {
-    out.set(p, at)
-    at += p.length
-  }
-  return out
-}
-
-export function itob(n: number | bigint): Uint8Array {
-  const b = new Uint8Array(8)
-  new DataView(b.buffer).setBigUint64(0, BigInt(n))
-  return b
-}
-
-export const utf8 = (s: string): Uint8Array => new TextEncoder().encode(s)

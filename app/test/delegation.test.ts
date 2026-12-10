@@ -6,13 +6,13 @@
 import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 import algosdk from 'algosdk'
+import { concat, hex, itob } from '../src/chain'
 import { compileEscrow, paymentUri } from '../src/delegation/escrow'
 import {
   candidate,
   type DelegationRequest,
   decodeGrant,
   fileName,
-  hexOf,
   keyOf,
   nativeScope,
   params,
@@ -22,7 +22,6 @@ import {
   retiNode,
   serialize,
 } from '../src/delegation/request'
-import { concat, itob } from '../src/tx'
 
 const fixture = async (p: string) => Bun.file(join(import.meta.dir, p)).text()
 const live = process.env.NUP_LIVE === '1'
@@ -46,10 +45,10 @@ test('escrow parameters and payload follow compile_delegation', async () => {
   expect(params(v1).length).toBe(112)
   const v2 = parse(await fixture(vectors[1] as string))
   expect(payload(v2).length).toBe(73)
-  expect(hexOf(payload(v2).slice(65))).toBe(hexOf(itob(v2.expiry)))
+  expect(hex(payload(v2).slice(65))).toBe(hex(itob(v2.expiry)))
   // Last settlement round: expiry for version 1, settle_by for version 2.
-  expect(hexOf(params(v1).slice(72, 80))).toBe(hexOf(itob(v1.expiry)))
-  expect(hexOf(params(v2).slice(72, 80))).toBe(hexOf(itob(v2.settle_by as number)))
+  expect(hex(params(v1).slice(72, 80))).toBe(hex(itob(v1.expiry)))
+  expect(hex(params(v2).slice(72, 80))).toBe(hex(itob(v2.settle_by as number)))
   expect(quote(0, 1000)).toBe(3281300)
   expect(quote(1, 1000)).toBe(131700)
 })
@@ -90,7 +89,7 @@ test('a fresh request matches the CLI candidate shape and file name', async () =
   expect(serialize({ ...r, escrow: g.escrow })).toBe(await fixture(vectors[1] as string))
   expect(fileName(r)).toMatch(/^delegation-[0-9a-f]{64}\.json$/)
   const rv = parse(await fixture(vectors[2] as string))
-  expect(rv.scope).toBe(hexOf(keyOf(g.escrow as string)))
+  expect(rv.scope).toBe(hex(keyOf(g.escrow as string)))
   expect(fileName(rv)).toBe(`revoke-${rv.scope}.json`)
   expect(paymentUri({ ...g, escrow: g.escrow as string })).toBe(`perawallet://${g.escrow}?amount=3281300`)
 })

@@ -3,12 +3,22 @@
 // "Governor commands", tests/governance.sh method_refs). Also computes the ballot a vote joins and the tally after it.
 import { sha256 } from '@noble/hashes/sha2.js'
 import type algosdk from 'algosdk'
-import { application, address as encodeAddress, short, status, u64 } from '../chain'
+import { application, boxValue, concat, equal, hex, itob, short, status, utf8 } from '../chain'
 import { cfg } from '../config'
-import { decodeGlobal, type GateState, num } from '../contract'
-import { algod, appAddress, call, concat, group, itob, method, payment, suggested, utf8 } from '../tx'
+import {
+  activeHolds,
+  decodeGlobal,
+  decodeHoldTable,
+  decodeReleaseBox,
+  type GateState,
+  type HoldEntry,
+  hasMethod,
+  holdKey,
+  num,
+  releaseKey,
+} from '../contract'
+import { algod, appAddress, call, group, method, payment, suggested } from '../tx'
 import type { KnownRelease } from './GovActions'
-import { hasMethod, toHex } from './roles'
 
 export interface Live {
   round: bigint
@@ -28,26 +38,10 @@ export async function readLive(): Promise<Live> {
   }
 }
 
-export interface HoldEntry {
-  holder: string
-  until: bigint
-}
-
-export const box = (prefix: string, key: Uint8Array): Uint8Array => concat([utf8(prefix), key])
-
-/** The hold table H<target>: 40-byte entries (holder key, end round); null when algod answers 404. */
+/** The hold table H<target>; null when the box does not exist. */
 export async function holdTable(target: Uint8Array): Promise<HoldEntry[] | null> {
-  let value: Uint8Array
-  try {
-    value = (await algod.getApplicationBoxByName(cfg.appId, box('H', target)).do()).value
-  } catch (e) {
-    if ((e as { response?: { status?: number } }).response?.status === 404) return null
-    throw e
-  }
-  const out: HoldEntry[] = []
-  for (let at = 0; at + 40 <= value.length; at += 40)
-    out.push({ holder: encodeAddress(value.slice(at, at + 32)), until: u64(value, at + 32) })
-  return out
+  const value = await boxValue(cfg.appId, holdKey(target))
+  return value && decodeHoldTable(value)
 }
 
 // hold(): a new table pays for its name and first entry, a later hold for one more 40-byte entry.
@@ -61,9 +55,10 @@ export async function approvedReleases(): Promise<KnownRelease[]> {
   return Promise.all(
     names.map(async (n) => {
       const { value } = await algod.getApplicationBoxByName(cfg.appId, n).do()
-      return { target: n.slice(1), manifest: value.slice(32, 64), approved: true }
+      const r = decodeReleaseBox(n, value)
+      return r && { target: r.target, manifest: r.manifest, approved: true }
     }),
-  )
+  ).then((rs) => rs.filter((r) => r !== null))
 }
 
 export interface ReleaseCheck {
@@ -80,7 +75,7 @@ export interface ReleaseCheck {
 export async function releaseCheck(target: Uint8Array, sender: string, round: bigint): Promise<ReleaseCheck> {
   const table = hasMethod('hold') ? await holdTable(target) : null
   const t = table ?? []
-  const running = t.filter((e) => e.until > round)
+  const running = activeHolds(t, round)
   return {
     others: running.filter((e) => e.holder !== sender),
     mine: running.find((e) => e.holder === sender) ?? null,
@@ -109,8 +104,7 @@ export interface Tally {
   passes: boolean
 }
 
-const same = (a: Uint8Array | null | undefined, b: Uint8Array) =>
-  !!a && a.length === b.length && a.every((x, i) => x === b[i])
+const same = (a: Uint8Array | null | undefined, b: Uint8Array) => !!a && equal(a, b)
 
 /** The contract's count: approvals must exceed seats/2 plus the rejects, which count with 5 or more seats only. */
 export function tally(slots: (Uint8Array | null)[], b: Uint8Array, countRejects: boolean): Tally {
@@ -151,7 +145,7 @@ const roundsText = (r: bigint) => {
 }
 const formatArg = (v: algosdk.ABIValue): string =>
   v instanceof Uint8Array
-    ? short(toHex(v), 6)
+    ? short(hex(v), 6)
     : Array.isArray(v)
       ? `[${v.map((x) => short(String(x), 4)).join(', ')}]`
       : String(v)
@@ -176,17 +170,17 @@ export async function build(a: Action, sender: string): Promise<Review> {
 
   // Box references, in the CLI's order: the release table, the target's hold table, the running hold's table.
   const boxes: Uint8Array[] = []
-  if (target && (a.method === 'approveRelease' || a.method === 'removeRelease')) boxes.push(box('t', target))
-  if (holds && target && ['approveRelease', 'reject', 'hold'].includes(a.method)) boxes.push(box('H', target))
+  if (target && (a.method === 'approveRelease' || a.method === 'removeRelease')) boxes.push(releaseKey(target))
+  if (holds && target && ['approveRelease', 'reject', 'hold'].includes(a.method)) boxes.push(holdKey(target))
   const pointer = state.holds.get(sender)
   const running = holds && pointer && pointer.until > round ? pointer : null
   const endsHold = !!running && endsHoldMethods.includes(a.method)
   if (running && endsHold) {
-    const b = box('H', running.target)
+    const b = holdKey(running.target)
     if (!boxes.some((x) => same(x, b))) boxes.push(b)
     rows.push([
       'Ends your hold',
-      `on ${short(toHex(running.target), 6)} (until round ${running.until.toLocaleString('en')}): ${
+      `on ${short(hex(running.target), 6)} (until round ${running.until.toLocaleString('en')}): ${
         target && same(running.target, target) && a.method === 'approveRelease'
           ? 'your approval of the held release ends it and counts at once'
           : 'a vote about releases ends the hold you placed'
@@ -251,7 +245,7 @@ export async function build(a: Action, sender: string): Promise<Review> {
   if (seat >= 0 && mine !== undefined) slots[seat] = mine
   if (b) {
     const t = tally(slots, b, rejects)
-    rows.push(['Ballot', `${short(toHex(b), 6)} at sequence ${live.sequence}`])
+    rows.push(['Ballot', `${short(hex(b), 6)} at sequence ${live.sequence}`])
     // Only a vote that writes this ballot can execute the decision.
     rows.push(['Tally after this vote', tallyText({ ...t, passes: t.passes && mine === b })])
     if (rejects && t.seats < 5) rows.push(['Rejects', 'with 3 seats a reject only takes back that seat’s approval'])
@@ -261,7 +255,7 @@ export async function build(a: Action, sender: string): Promise<Review> {
   if (boxes.length)
     rows.push([
       'Boxes',
-      boxes.map((x) => `${String.fromCharCode(x[0] as number)}${short(toHex(x.slice(1)), 4)}`).join(', '),
+      boxes.map((x) => `${String.fromCharCode(x[0] as number)}${short(hex(x.slice(1)), 4)}`).join(', '),
     ])
   rows.push(['Fee', `${(fee / 1e6).toFixed(3)} ALGO (covers the contract's budget top-ups)`])
   if (refusal) rows.push(['Contract will refuse', refusal])

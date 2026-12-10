@@ -3,7 +3,7 @@
 import { type ReactNode, useState } from 'react'
 import { hex, short } from '../chain'
 import { cfg } from '../config'
-import type { Ballot, HoldEntry, ReleaseBox } from '../contract'
+import { activeHolds, type Ballot, type HoldEntry, type ReleaseBox } from '../contract'
 import type { GateBoxes } from './boxes'
 import type { Attestation, Part, Proposal } from './history'
 import type { HistoryState } from './live'
@@ -100,7 +100,7 @@ const seatOf = (seats: string[], addr: string) => {
 
 function holdsOn(boxes: GateBoxes | null, target: string | undefined, round: number): HoldEntry[] {
   if (!boxes || !target) return []
-  return (boxes.holds.get(target) ?? []).filter((h) => h.until > BigInt(round))
+  return activeHolds(boxes.holds.get(target) ?? [], round)
 }
 
 function ProposalRow({ p, props }: { p: Proposal; props: PanelsProps }) {
@@ -128,9 +128,9 @@ function ProposalRow({ p, props }: { p: Proposal; props: PanelsProps }) {
       <p className="tally">
         {t.approvals.length} approve{release && ` · ${t.rejects.length} reject`} · needs {t.needed} of {seats.length}
         {t.holds.map((h) => (
-          <span key={h.address} className="bad">
+          <span key={h.holder} className="bad">
             {' '}
-            · on hold by {seatOf(seats, h.address)} until round {h.until.toLocaleString('en')} (
+            · on hold by {seatOf(seats, h.holder)} until round {h.until.toLocaleString('en')} (
             {duration(h.until - BigInt(round))})
           </span>
         ))}
@@ -184,8 +184,8 @@ export function OpenProposals(props: PanelsProps) {
           </strong>
           <p className="tally bad">
             {holdsOn(boxes, t, round).map((h) => (
-              <span key={h.address}>
-                on hold by {seatOf(seats, h.address)} until round {h.until.toLocaleString('en')} (
+              <span key={h.holder}>
+                on hold by {seatOf(seats, h.holder)} until round {h.until.toLocaleString('en')} (
                 {duration(h.until - BigInt(round))}){' '}
               </span>
             ))}

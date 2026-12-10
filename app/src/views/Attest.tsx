@@ -4,8 +4,8 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { application } from '../chain'
 import { cfg } from '../config'
-import { decodeGlobal, detectProgram, type GateState } from '../contract'
-import { hashParams, hasMethod, rolesOf } from '../gov/roles'
+import { decodeGlobal, detectProgram, type GateState, hasMethod } from '../contract'
+import { hashParams, rolesOf } from '../gov/roles'
 import { useSession } from '../session'
 
 const AttestForm = lazy(() => import('../gov/AttestForm'))

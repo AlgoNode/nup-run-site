@@ -1,9 +1,11 @@
 // Governance actions on the release's program: ballots and box references as the CLI builds them, and (NUP_LIVE=1)
 // seat calls simulated on the live testnet gate 781261064 with empty signatures, plus a refused non-seat.
 import { expect, test } from 'bun:test'
-import { box, build, releaseBallot, tally } from '../src/gov/build'
-import { hasMethod, parseDigest, rolesOf, toHex } from '../src/gov/roles'
-import { appAddress, concat, simulate, utf8 } from '../src/tx'
+import { concat, hex, utf8 } from '../src/chain'
+import { hasMethod, holdKey, releaseKey } from '../src/contract'
+import { build, releaseBallot, tally } from '../src/gov/build'
+import { parseDigest, rolesOf } from '../src/gov/roles'
+import { appAddress, simulate } from '../src/tx'
 
 const live = process.env.NUP_LIVE === '1'
 const seats = [
@@ -26,7 +28,7 @@ test('release ballot is sha256(36bf935f ‖ itob(seq) ‖ target ‖ manifest), 
       ]) as BufferSource,
     ),
   )
-  expect(toHex(releaseBallot(7n, target, manifest))).toBe(toHex(cli))
+  expect(hex(releaseBallot(7n, target, manifest))).toBe(hex(cli))
 })
 
 test('tally: approvals must exceed seats/2 plus rejects; rejects count from 5 seats', () => {
@@ -54,9 +56,9 @@ test('roles from gate state', () => {
 test.skipIf(!live)('testnet: approveRelease from a seat simulates and references t<target> like the CLI', async () => {
   const r = await build({ method: 'approveRelease', args: [target, manifest] }, seats[0] as string)
   const call = r.txns.at(-1)
-  const names = call?.applicationCall?.boxes.map((b) => toHex(b.name)) ?? []
-  expect(names[0]).toBe(toHex(box('t', target)))
-  if (hasMethod('hold')) expect(names[1]).toBe(toHex(box('H', target)))
+  const names = call?.applicationCall?.boxes.map((b) => hex(b.name)) ?? []
+  expect(names[0]).toBe(hex(releaseKey(target)))
+  if (hasMethod('hold')) expect(names[1]).toBe(hex(holdKey(target)))
   expect(call?.fee).toBe(20_000n)
   const s = await simulate(r.txns)
   expect(s.failure).toBeUndefined()

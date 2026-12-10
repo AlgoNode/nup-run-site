@@ -1,8 +1,7 @@
-// Who the connected address is on the gate, and which methods the release's program has. No algosdk here: the
+// Who the connected address is on the gate. No algosdk here: the
 // governance read path loads this for every visitor, and only role holders load the action panels.
 import { base64, hex } from '@scure/base'
 import { type GateState, guardian } from '../contract'
-import arc56 from '../generated/Updater.arc56.json'
 
 export interface Roles {
   /** Admin seat index, or null. */
@@ -24,11 +23,6 @@ export function rolesOf(gate: GateState, address: string | null): Roles {
 
 export const anyRole = (r: Roles): boolean => r.seat !== null || r.guardian || r.auto
 
-const names = new Set((arc56 as unknown as { methods: { name: string }[] }).methods.map((m) => m.name))
-
-/** True when the release's ARC-56 has the method (the gate's program supports it). */
-export const hasMethod = (name: string): boolean => names.has(name)
-
 /** A 32-byte digest typed as 64 hex characters or base64 (with or without a "b64:" prefix). */
 export function parseDigest(text: string): Uint8Array | null {
   const t = text.trim().replace(/^b64:/, '')
@@ -39,8 +33,6 @@ export function parseDigest(text: string): Uint8Array | null {
     return null
   }
 }
-
-export const toHex = (b: Uint8Array): string => hex.encode(b)
 
 /** Hash-route parameters, e.g. #/attest?target=<hex>&manifest=<hex>. */
 export function hashParams(hash = location.hash): URLSearchParams {

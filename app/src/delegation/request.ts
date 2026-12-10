@@ -1,10 +1,10 @@
 // The public delegation request: the CLI's saved JSON file (lib/delegation.sh prepare_delegation), the escrow
 // parameters it fixes and the registry's grant record. Every byte here matches compile_delegation and the registry's
 // settle check (contract/delegation/registry.algo.ts); the release's v0.5.0 request is the test vector.
-import { sha256, sha512_256 } from '@noble/hashes/sha2.js'
+import { sha256 } from '@noble/hashes/sha2.js'
 import algosdk from 'algosdk'
-import pins from '../generated/delegation-pins.json'
-import { concat, itob, utf8 } from '../tx'
+import { b64, concat, fromHex, hex, itob } from '../chain'
+import * as layout from '../validator/layout'
 
 export interface DelegationRequest {
   /** 1: the immutable v0.5.0 registry (settles until expiry); 2: settles until `settle_by`. */
@@ -37,10 +37,6 @@ const HEX64 = /^[0-9a-f]{64}$/
 const ADDR = /^[A-Z2-7]{58}$/
 const isRound = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n > 0 && n < 1e15
 
-export const hexOf = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
-export const fromHex = (s: string): Uint8Array => Uint8Array.from(s.match(/../g) ?? [], (h) => Number.parseInt(h, 16))
-const fromB64 = (s: string): Uint8Array => Uint8Array.from(atob(s), (c) => c.charCodeAt(0))
-
 /** The 32-byte public key of a checksummed, non-zero address (delegation_key). */
 export function keyOf(address: string): Uint8Array {
   if (!ADDR.test(address) || !algosdk.isValidAddress(address)) throw new Error(`invalid address ${address}`)
@@ -48,7 +44,6 @@ export function keyOf(address: string): Uint8Array {
   if (key.every((b) => b === 0)) throw new Error('the zero address cannot take part in a delegation')
   return key
 }
-export const addressOf = (key: Uint8Array): string => algosdk.encodeAddress(key)
 
 /** The registry's application address (box deposit receiver). */
 export const registryAddress = (id: number): string => algosdk.getApplicationAddress(id).toString()
@@ -88,7 +83,7 @@ export function params(r: DelegationRequest): Uint8Array {
     keyOf(r.delegate),
     itob(r.registry),
     itob(lastSettleRound(r)),
-    sha256(concat([fromB64(r.genesis), payload(r)])),
+    sha256(concat([b64(r.genesis), payload(r)])),
   ])
 }
 
@@ -132,7 +127,7 @@ export function candidate(t: Terms, nonce: Uint8Array = crypto.getRandomValues(n
     scope: t.scope,
     kind: t.kind,
     genesis: t.genesis,
-    nonce: hexOf(nonce),
+    nonce: hex(nonce),
     start: t.start,
     min_fee: t.minFee,
     amount: quote(t.kind, t.minFee),
@@ -143,17 +138,16 @@ export function candidate(t: Terms, nonce: Uint8Array = crypto.getRandomValues(n
 
 /** Request version for the registry's program (delegation_registry): pinned current → 2, pinned v0.5.0 → 1. */
 export function registryVersion(approval: Uint8Array, clear: Uint8Array): 1 | 2 {
-  const a = hexOf(sha256(approval))
-  if (hexOf(sha256(clear)) !== pins['clear-state-program']) throw new Error('unrecognized delegation registry program')
-  if (a === pins['approval-program']) return 2
-  if (a === pins['v0.5.0-approval-program']) return 1
+  const program = layout.registryProgram(approval, clear)
+  if (program === 'current') return 2
+  if (program === 'v0.5.0') return 1
   throw new Error('unrecognized delegation registry program')
 }
 
 /** The CLI's per-owner file name: delegation-sha256(scope ‖ owner key).json. Revocations: revoke-<grant key>.json. */
 export function fileName(r: DelegationRequest): string {
   if (r.kind === 1) return `revoke-${r.scope}.json`
-  return `delegation-${hexOf(sha256(concat([fromHex(r.scope), keyOf(r.owner)])))}.json`
+  return `delegation-${hex(sha256(concat([fromHex(r.scope), keyOf(r.owner)])))}.json`
 }
 
 export interface Grant {
@@ -163,36 +157,20 @@ export interface Grant {
   expiry: number
   active: boolean
 }
-/** The registry's 105-byte grant box: A ‖ B ‖ scope ‖ expiry ‖ status (1 active, 0 revoked). */
+/** The registry's 105-byte grant box (validator/layout.ts decodeGrant), with status 1 active or 0 revoked. */
 export function decodeGrant(v: Uint8Array): Grant {
-  if (v.length !== 105 || (v[104] ?? 2) > 1) throw new Error('invalid grant record')
-  return {
-    owner: addressOf(v.slice(0, 32)),
-    delegate: addressOf(v.slice(32, 64)),
-    scope: hexOf(v.slice(64, 96)),
-    expiry: Number(new DataView(v.buffer, v.byteOffset + 96, 8).getBigUint64(0)),
-    active: v[104] === 1,
-  }
+  const g = layout.decodeGrant(new Uint8Array(), v)
+  if (!g || (v[104] ?? 2) > 1) throw new Error('invalid grant record')
+  return { owner: g.owner, delegate: g.delegate, scope: hex(g.scope), expiry: Number(g.expiry), active: g.active }
 }
 
-// Authorization scope (discover_delegation_scope): sha256("NodeUp/v1" ‖ gate ‖ mapping).
-const sortKeys = (keys: Uint8Array[]): Uint8Array[] =>
-  [...keys].sort((a, b) => {
-    for (let i = 0; i < 32; i++) if (a[i] !== b[i]) return (a[i] ?? 0) - (b[i] ?? 0)
-    return 0
-  })
-const membersHash = (keys: Uint8Array[]): Uint8Array => sha256(concat(sortKeys(keys)))
-const scopeOf = (gate: number, mapping: Uint8Array): string =>
-  hexOf(sha256(concat([utf8('NodeUp/v1'), itob(gate), mapping])))
+// Authorization scope (discover_delegation_scope): sha256("NodeUp/v1" ‖ gate ‖ mapping), from validator/layout.ts.
 
 /** A native node: every participating account whose keys the node holds (owner A is one of them). */
 export function nativeScope(gate: number, members: string[]): string {
   if (!members.length) throw new Error('a native node needs at least one participating account')
-  return scopeOf(gate, concat([Uint8Array.of(0x6e), membersHash([...new Set(members)].map(keyOf))]))
+  return hex(layout.nativeScope(gate, [...new Set(members)].map(keyOf)))
 }
-
-/** Pool application account key (sha512_256("appID" ‖ id)). */
-const poolKey = (slot: Uint8Array): Uint8Array => sha512_256(concat([utf8('appID'), slot]))
 
 export interface RetiNode {
   owner: string
@@ -203,22 +181,15 @@ export interface RetiNode {
 }
 /** A Réti node from the validator's registry box ("v" ‖ id): owner and the node's pool assignment. */
 export function retiNode(gate: number, validator: number, node: number, record: Uint8Array): RetiNode {
-  if (record.length < 232 || hexOf(record.slice(0, 8)) !== hexOf(itob(validator)))
-    throw new Error('invalid Réti validator record')
+  const v = layout.decodeRetiValidator(record, validator)
+  if (!v) throw new Error('invalid Réti validator record')
   if (node < 1 || node > 8) throw new Error('Réti node numbers are 1 to 8')
-  const owner = record.slice(8, 40)
-  if (owner.every((b) => b === 0)) throw new Error('Réti validator has no owner')
-  const at = record.length - 192 + (node - 1) * 24
-  const slots = record.slice(at, at + 24)
-  const pools: number[] = []
-  const keys: Uint8Array[] = []
-  for (let i = 0; i < 24; i += 8) {
-    const slot = slots.slice(i, i + 8)
-    if (slot.every((b) => b === 0)) continue
-    pools.push(Number(new DataView(slot.buffer).getBigUint64(0)))
-    keys.push(poolKey(slot))
-  }
-  if (!keys.length) throw new Error(`Réti validator ${validator} node ${node} has no pools`)
-  const mapping = concat([Uint8Array.of(0x72), itob(validator), itob(node), slots, membersHash(keys)])
-  return { owner: addressOf(owner), slots, pools, scope: scopeOf(gate, mapping) }
+  if (record.slice(8, 40).every((b) => b === 0)) throw new Error('Réti validator has no owner')
+  const slots = v.nodes[node - 1] as Uint8Array
+  const pools = layout
+    .slotPools(slots)
+    .filter((p) => p !== 0n)
+    .map(Number)
+  if (!pools.length) throw new Error(`Réti validator ${validator} node ${node} has no pools`)
+  return { owner: v.owner, slots, pools, scope: hex(layout.retiScope(gate, validator, node, slots)) }
 }

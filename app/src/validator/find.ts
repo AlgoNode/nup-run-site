@@ -3,28 +3,35 @@
 // delegate B; the set is accepted only when the scope recomputed from its sorted members matches (the CLI binds the
 // same scope from the node's local participation keys, lib/delegation.sh). A Réti node comes from the validator's
 // record in the Réti registry (owner, pool slots per node).
-import { address, hex, sha256 as webSha256 } from '../chain'
-import { decodeGlobal, detectProgram, type Program } from '../contract'
-import pins from '../generated/delegation-pins.json'
-import arc56 from '../generated/Updater.arc56.json'
+import { address, b64, equal, hex } from '../chain'
 import {
   activeHolds,
   type CalendarHour,
   calendarKey,
   decodeCalendar,
+  decodeGlobal,
+  decodeHoldTable,
+  decodeReleaseBox,
+  detectProgram,
+  type HoldEntry,
+  hasMethod,
+  holdKey,
+  type Program,
+  releaseKey,
+} from '../contract'
+import {
   decodeGrant,
   decodePermit,
   decodeReceipt,
   decodeRetiValidator,
-  equal,
   type Grant,
-  holdKey,
   nativeKey,
   nativeScope,
   type Permit,
   publicKey,
   type Receipt,
   receiptKey,
+  registryProgram,
   retiKey,
   retiMembers,
   retiScope,
@@ -60,7 +67,7 @@ export interface Release {
   approvalId: Uint8Array
   manifest: Uint8Array
   /** Seats holding this target, from H boxes (new contract only). */
-  heldBy: { holder: string; until: bigint }[]
+  heldBy: HoldEntry[]
 }
 
 export interface Chain {
@@ -101,9 +108,6 @@ export interface Node {
   receipt: Receipt | null
 }
 
-const hasMethod = (name: string) =>
-  (arc56 as unknown as { methods: { name: string }[] }).methods.some((m) => m.name === name)
-
 export async function readGate(src: Source, gateId: number): Promise<Gate> {
   const round = await src.round()
   const [params, time] = await Promise.all([src.app(gateId), src.time(round)])
@@ -117,17 +121,7 @@ export async function readGate(src: Source, gateId: number): Promise<Gate> {
   if (!(consent instanceof Uint8Array)) throw new Error(`application ${gateId} has no consent generation; not a gate`)
   const delegation = Number(n('delegationRegistry'))
   const reg = await src.app(delegation)
-  const approval = hex(await webSha256(Uint8Array.from(atob(reg['approval-program']), (c) => c.charCodeAt(0))))
-  const clear = hex(await webSha256(Uint8Array.from(atob(reg['clear-state-program']), (c) => c.charCodeAt(0))))
-  const p = pins as Record<string, string>
-  const registryPinned =
-    clear !== p['clear-state-program']
-      ? 'unknown'
-      : approval === p['approval-program']
-        ? 'current'
-        : approval === p['v0.5.0-approval-program']
-          ? 'v0.5.0'
-          : 'unknown'
+  const registryPinned = registryProgram(b64(reg['approval-program']), b64(reg['clear-state-program']))
   return {
     id: gateId,
     round,
@@ -167,10 +161,12 @@ export async function readChain(src: Source, gateId: number): Promise<Chain> {
   ])
   const targets = names.filter((n) => n.length === 33 && n[0] === 0x74).map((n) => n.slice(1))
   const releases = await pool(targets, 8, async (target): Promise<Release | null> => {
-    const v = await src.box(gateId, Uint8Array.of(0x74, ...target))
-    if (!v || v.length !== 64) return null
-    const held = gate.holds ? activeHolds(await src.box(gateId, holdKey(target)), gate.round) : []
-    return { target, approvalId: v.slice(0, 32), manifest: v.slice(32, 64), heldBy: held }
+    const v = await src.box(gateId, releaseKey(target))
+    const r = v && decodeReleaseBox(releaseKey(target), v)
+    if (!r) return null
+    const table = gate.holds ? await src.box(gateId, holdKey(target)) : null
+    const held = table ? activeHolds(decodeHoldTable(table), gate.round) : []
+    return { target, approvalId: r.approvalId, manifest: r.manifest, heldBy: held }
   })
   return {
     gate,

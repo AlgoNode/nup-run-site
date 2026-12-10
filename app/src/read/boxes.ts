@@ -1,20 +1,31 @@
-// The gate's governance boxes: approved releases (t), hold tables (H) and the booking calendar.
-import { hex } from '../chain'
+// The gate's governance boxes: approved releases (t), hold tables (H) and the booking calendar. Plain REST reads
+// (no algosdk).
+import { b64, boxValue, equal, getJson, hex } from '../chain'
+import { cfg } from '../config'
 import {
   type CalendarHour,
+  calendarKey,
   decodeCalendar,
   decodeHoldTable,
   decodeReleaseBox,
   type HoldEntry,
   type ReleaseBox,
 } from '../contract'
-import { boxNames, boxValue } from './rest'
 
 export interface GateBoxes {
   releases: ReleaseBox[]
   /** Hold tables by target digest (hex). */
   holds: Map<string, HoldEntry[]>
+  /** Null when the gate has no calendar box. */
   calendar: CalendarHour[] | null
+}
+
+/** Names of the gate's boxes whose first byte is one of `prefixes` (permits and receipts are skipped). */
+async function boxNames(appId: number, prefixes: string): Promise<Uint8Array[]> {
+  const r = await getJson<{ boxes: { name: string }[] }>(cfg.algod, `/v2/applications/${appId}/boxes`)
+  return r.boxes
+    .map((b) => b64(b.name))
+    .filter((n) => n.length > 0 && prefixes.includes(String.fromCharCode(n[0] ?? 0)))
 }
 
 export async function readBoxes(appId: number, nowSeconds = Date.now() / 1000): Promise<GateBoxes> {
@@ -23,7 +34,7 @@ export async function readBoxes(appId: number, nowSeconds = Date.now() / 1000): 
   await Promise.all(
     names.map(async (name) => {
       const tag = String.fromCharCode(name[0] ?? 0)
-      if (tag === 'c' && new TextDecoder().decode(name) !== 'calendar') return
+      if (tag === 'c' && !equal(name, calendarKey)) return
       if (tag !== 'c' && name.length !== 33) return
       const value = await boxValue(appId, name)
       if (!value) return
@@ -36,9 +47,4 @@ export async function readBoxes(appId: number, nowSeconds = Date.now() / 1000): 
   )
   out.releases.sort((a, b) => hex(a.target).localeCompare(hex(b.target)))
   return out
-}
-
-/** Holds still running at `round` on a target. */
-export function activeHolds(boxes: GateBoxes, target: string, round: number): HoldEntry[] {
-  return (boxes.holds.get(target) ?? []).filter((h) => h.until > BigInt(round))
 }

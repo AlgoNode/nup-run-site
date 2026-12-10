@@ -3,14 +3,14 @@
 // Loaded lazily by GovActions, with algosdk, only for a role holder.
 import algosdk from 'algosdk'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { short } from '../chain'
-import { guardian, num } from '../contract'
+import { hex, short } from '../chain'
+import { guardian, hasMethod, num } from '../contract'
 import { method } from '../tx'
 import { TxFlow } from '../ui/TxFlow'
 import { type Action, build, type ReleaseCheck, releaseCheck } from './build'
 import type { GovActionsProps } from './GovActions'
 import { type Picked, ReleasePicker } from './ReleasePicker'
-import { hasMethod, parseDigest, type Roles, toHex } from './roles'
+import { parseDigest, type Roles } from './roles'
 
 type Props = GovActionsProps & { roles: Roles; address: string }
 
@@ -44,7 +44,7 @@ export default function Actions({ gate, round, releases, roles, address }: Props
           </h3>
           <Flow
             key={JSON.stringify(action, (_, v) =>
-              v instanceof Uint8Array ? toHex(v) : typeof v === 'bigint' ? String(v) : v,
+              v instanceof Uint8Array ? hex(v) : typeof v === 'bigint' ? String(v) : v,
             )}
             action={action}
             address={address}
@@ -97,7 +97,7 @@ function ReleaseVote({
   // The hold table read for this target and address; kept across round polls so Approve never flickers on.
   const [check, setCheck] = useState<{ key: string; c: ReleaseCheck | null } | null>(null)
   const holds = hasMethod('hold')
-  const key = picked ? `${toHex(picked.target)}/${address}` : ''
+  const key = picked ? `${hex(picked.target)}/${address}` : ''
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-read the hold table when the target or round changes
   useEffect(() => {
     if (!picked || !holds) return
@@ -111,7 +111,7 @@ function ReleaseVote({
   }, [key, round, holds])
   const current = check?.key === key ? check.c : null
   const pending = holds && !!picked && check?.key !== key
-  const targetHex = picked ? toHex(picked.target) : ''
+  const targetHex = picked ? hex(picked.target) : ''
   const pointer = gate.holds.get(address)
   const myHold = pointer && pointer.until > BigInt(round) ? pointer : null
   const holdLength = num(gate, 'holdRounds')
@@ -184,9 +184,9 @@ function ReleaseVote({
         </p>
       )}
       {current?.mine && <p className="hint">You hold this release; your approval ends the hold and counts at once.</p>}
-      {myHold && targetHex && toHex(myHold.target) !== targetHex && (
+      {myHold && targetHex && hex(myHold.target) !== targetHex && (
         <p className="warn">
-          You hold {short(toHex(myHold.target), 6)} until round {myHold.until.toLocaleString('en')}. Approve, reject,
+          You hold {short(hex(myHold.target), 6)} until round {myHold.until.toLocaleString('en')}. Approve, reject,
           withdraw or a new hold ends it; abstain and check-in do not.
         </p>
       )}
@@ -292,7 +292,7 @@ function OtherMatters({
             releases={releases}
             approvedOnly
             manifest={false}
-            onChange={(p) => set(p ? toHex(p.target) : '')}
+            onChange={(p) => set(p ? hex(p.target) : '')}
           />
         ) : (
           <div key={name} className="field">

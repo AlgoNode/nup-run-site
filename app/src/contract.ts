@@ -2,7 +2,7 @@
 // build.sh copies both from the verified release archive into src/generated/ before the build.
 
 import { base32nopad } from '@scure/base'
-import { type AppParams, address, b64, hex, sha256, u64 } from './chain'
+import { type AppParams, address, b64, concat, hex, itob, sha256, toB64, u64, utf8 } from './chain'
 import pins from './generated/contract-pins.json'
 import arc56 from './generated/Updater.arc56.json'
 
@@ -46,12 +46,7 @@ export function decodeGlobal(params: AppParams, arc?: unknown): GateState {
     const v = raw.get(key)
     if (v !== undefined) named[name] = v
   }
-  const family = (prefix: string, i: number) => {
-    const k = new Uint8Array(9)
-    k[0] = prefix.charCodeAt(0)
-    new DataView(k.buffer).setBigUint64(1, BigInt(i))
-    return raw.get(btoa(String.fromCharCode(...k)))
-  }
+  const family = (prefix: string, i: number) => raw.get(toB64(concat([utf8(prefix), itob(i)])))
   const seatCount = Number(named.seats ?? 0n)
   const seats: string[] = []
   const ballots: (Uint8Array | null)[] = []
@@ -105,45 +100,83 @@ export function ballot(v: Uint8Array | null | undefined): Ballot | null {
 const methodNames = new Set((arc56 as unknown as { methods: { name: string }[] }).methods.map((m) => m.name))
 export const hasMethod = (name: string): boolean => methodNames.has(name)
 
-// Boxes (contract/updater.algo.ts): "t" ‖ target → approval txid ‖ manifest; "H" ‖ target → 40-byte entries
-// (address ‖ until round), never removed, an ended hold has until ≤ the round it ended; "calendar" → 25 hour rows.
+// Boxes (contract/updater.algo.ts, calendar.algo.ts): "t" ‖ target → approval txid ‖ manifest; "H" ‖ target → 40-byte
+// entries (address ‖ until round), never removed, an ended hold has until ≤ the round it ended; "calendar" → 25 hour
+// rows. lib/booking.sh reads the same boxes.
+export const releaseKey = (target: Uint8Array): Uint8Array => concat([utf8('t'), target])
+export const holdKey = (target: Uint8Array): Uint8Array => concat([utf8('H'), target])
+export const calendarKey = utf8('calendar')
+
 export interface ReleaseBox {
   target: Uint8Array
-  /** Transaction id (base32) of the approveRelease call that decided it. */
+  /** Transaction id of the approveRelease call that decided it: raw, and base32 as explorers show it. */
+  approvalId: Uint8Array
   approvalTx: string
   manifest: Uint8Array
 }
 
 export function decodeReleaseBox(name: Uint8Array, value: Uint8Array): ReleaseBox | null {
   if (name.length !== 33 || name[0] !== 0x74 || value.length !== 64) return null
-  return { target: name.slice(1), approvalTx: base32nopad.encode(value.slice(0, 32)), manifest: value.slice(32) }
+  const approvalId = value.slice(0, 32)
+  return { target: name.slice(1), approvalId, approvalTx: base32nopad.encode(approvalId), manifest: value.slice(32) }
 }
 
 export interface HoldEntry {
-  address: string
+  holder: string
   until: bigint
 }
 
 export function decodeHoldTable(value: Uint8Array): HoldEntry[] {
   const out: HoldEntry[] = []
   for (let at = 0; at + 40 <= value.length; at += 40)
-    out.push({ address: address(value.slice(at, at + 32)), until: u64(value, at + 32) })
+    out.push({ holder: address(value.slice(at, at + 32)), until: u64(value, at + 32) })
   return out
 }
 
-/** One calendar hour: UTC hour number, booked stake in millionths of online stake (100,000 fills the hour), small-validator starts. */
+/** Holds still running at `round`. */
+export const activeHolds = (entries: HoldEntry[], round: number | bigint): HoldEntry[] =>
+  entries.filter((h) => h.until > BigInt(round))
+
+// ---- calendar box: 25 rows × 128 bytes, the row of hour h at h mod 25 ----
+// row: hour tag, stake total, twelve five-minute bucket totals (millionths), small-start count, small-minute mask.
+
 export interface CalendarHour {
+  /** UNIX hour number (seconds / 3600). */
   hour: number
-  booked: number
-  smallStarts: number
+  /** Millionths of online stake reserved by larger validators (cap 100,000). */
+  reserved: number
+  buckets: number[]
+  /** Small-validator starts in this hour. */
+  starts: number
+  /** UTC minutes already taken by small starts. */
+  minutes: number[]
 }
 
-export function decodeCalendar(value: Uint8Array, nowSeconds: number): CalendarHour[] {
-  const now = Math.floor(nowSeconds / 3600)
+export const calendarRows = 25
+export const calendarBytes = calendarRows * 128
+
+/** Hours from the current one through the next 24, with what the calendar holds for each (empty when untagged). */
+export function decodeCalendar(table: Uint8Array | null, nowSeconds: number): CalendarHour[] {
+  const current = Math.floor(nowSeconds / 3600)
   const out: CalendarHour[] = []
-  for (let at = 0; at + 128 <= value.length; at += 128) {
-    const hour = Number(u64(value, at))
-    if (hour >= now) out.push({ hour, booked: Number(u64(value, at + 8)), smallStarts: Number(u64(value, at + 112)) })
+  for (let hour = current; hour <= current + 24; hour++) {
+    const at = (hour % calendarRows) * 128
+    const live = table !== null && table.length === calendarBytes && u64(table, at) === BigInt(hour)
+    if (!live || !table) {
+      out.push({ hour, reserved: 0, buckets: Array(12).fill(0), starts: 0, minutes: [] })
+      continue
+    }
+    const mask = u64(table, at + 120)
+    const minutes: number[] = []
+    // getbit/setbit on a uint64: bit 0 is the lowest-order bit.
+    for (let m = 0; m < 60; m++) if ((mask >> BigInt(m)) & 1n) minutes.push(m)
+    out.push({
+      hour,
+      reserved: Number(u64(table, at + 8)),
+      buckets: Array.from({ length: 12 }, (_, i) => Number(u64(table, at + 16 + i * 8))),
+      starts: Number(u64(table, at + 112)),
+      minutes,
+    })
   }
-  return out.sort((a, b) => a.hour - b.hour)
+  return out
 }

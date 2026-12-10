@@ -5,6 +5,7 @@
 import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 import algosdk from 'algosdk'
+import { hex } from '../src/chain'
 import { newDelegate } from '../src/delegation/delegate'
 import {
   box,
@@ -19,7 +20,6 @@ import {
 import {
   type DelegationRequest,
   decodeGrant,
-  hexOf,
   keyOf,
   nativeScope,
   parse,
@@ -134,7 +134,7 @@ test.skipIf(!url)(
       ...terms,
       delegate: a,
       kind: 1,
-      scope: hexOf(keyOf(grant.escrow)),
+      scope: hex(keyOf(grant.escrow)),
       start: r1,
       expiry: grant.expiry,
     })
@@ -197,9 +197,7 @@ test.skipIf(!url || !env.NUP_RELEASE)(
       minFee: 1000,
       version: 2 as const,
     }
-    const work = (
-      await Bun.$`mktemp -d ${env.NUP_LEDGER_WORK}/interop.XXXXXX`.text()
-    ).trim()
+    const work = (await Bun.$`mktemp -d ${env.NUP_LEDGER_WORK}/interop.XXXXXX`.text()).trim()
     // App → CLI.
     const mine = await prepare(algod, teal, terms)
     await Bun.write(join(work, 'app.json'), serialize(mine))

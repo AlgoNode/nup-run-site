@@ -229,7 +229,7 @@ export default function Governance() {
   const consent = state.named.consent
   const ballots = state.ballots.map(ballot)
   // Calendar rows count booked stake in millionths; 100,000 fills an hour.
-  const peak = boxes?.calendar?.reduce((m, h) => Math.max(m, h.booked), 0) ?? 0
+  const peak = boxes?.calendar?.reduce((m, h) => Math.max(m, h.reserved), 0) ?? 0
   const panels: PanelsProps = { seats: state.seats, ballots, sequence, round, boxes, history, labels, onScan: scan }
   return (
     <div className="view">
@@ -287,7 +287,7 @@ export default function Governance() {
             <span className="k">Upgrade calendar</span>
             <span className="v">{(peak / 1000).toFixed(1)}% peak hour</span>
             <span className="d">
-              Booked in the next 24 h · {boxes.calendar.reduce((n, h) => n + h.smallStarts, 0)} small-validator starts
+              Booked in the next 24 h · {boxes.calendar.reduce((n, h) => n + h.starts, 0)} small-validator starts
             </span>
           </div>
         )}

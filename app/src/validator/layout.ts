@@ -1,34 +1,11 @@
-// Byte layouts the Validator view reads and writes: delegation grants, gate permits and receipts, the calendar box,
-// the Réti validator record and the grant scope. Offsets follow contract/updater.algo.ts, calendar.algo.ts and
-// delegation/registry.algo.ts of the release, and lib/booking.sh / lib/delegation.sh, which read the same boxes.
+// Byte layouts the Validator view reads and writes: delegation grants, gate permits and receipts, the Réti validator
+// record and the grant scope; the gate's release, hold and calendar boxes are in contract.ts. Offsets follow
+// contract/updater.algo.ts and delegation/registry.algo.ts of the release, and lib/booking.sh / lib/delegation.sh.
 // No algosdk here: the find path stays light. Hashes from @noble/hashes, base32 from @scure/base.
 import { sha256, sha512_256 } from '@noble/hashes/sha2.js'
 import { base32nopad } from '@scure/base'
-import { address } from '../chain'
-
-export const enc = (s: string): Uint8Array => new TextEncoder().encode(s)
-
-export function cat(...parts: Uint8Array[]): Uint8Array {
-  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0))
-  let at = 0
-  for (const p of parts) {
-    out.set(p, at)
-    at += p.length
-  }
-  return out
-}
-
-export function word(n: number | bigint): Uint8Array {
-  const b = new Uint8Array(8)
-  new DataView(b.buffer).setBigUint64(0, BigInt(n))
-  return b
-}
-
-export function u64(b: Uint8Array, at = 0): bigint {
-  return new DataView(b.buffer, b.byteOffset + at, 8).getBigUint64(0)
-}
-
-export const equal = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((x, i) => x === b[i])
+import { address, concat, hex, itob, u64, utf8 } from '../chain'
+import registryPins from '../generated/delegation-pins.json'
 
 /** Unsigned byte order, the order the contract requires for members (BigUint comparison of equal-length keys). */
 export function compareBytes(a: Uint8Array, b: Uint8Array): number {
@@ -46,7 +23,7 @@ export function publicKey(addr: string): Uint8Array {
 }
 
 /** An application's account key: SHA-512/256("appID" ‖ id). Réti pool members are pool application accounts. */
-export const appKey = (id: number | bigint): Uint8Array => sha512_256(cat(enc('appID'), word(id)))
+export const appKey = (id: number | bigint): Uint8Array => sha512_256(concat([utf8('appID'), itob(id)]))
 
 /** Concatenated members in the contract's order. */
 export function sortedMembers(keys: Uint8Array[]): Uint8Array[] {
@@ -56,18 +33,16 @@ export function sortedMembers(keys: Uint8Array[]): Uint8Array[] {
 // ---- grant scope (lib/delegation.sh discover_delegation_scope, updater.algo.ts scope()) ----
 
 /** Permit key of a native node: "n" ‖ sha256(sorted members). */
-export const nativeKey = (members: Uint8Array[]): Uint8Array => cat(enc('n'), sha256(cat(...sortedMembers(members))))
+export const nativeKey = (members: Uint8Array[]): Uint8Array =>
+  concat([utf8('n'), sha256(concat(sortedMembers(members)))])
 /** Permit key of a Réti node: "r" ‖ validator ‖ node. */
 export const retiKey = (validator: number | bigint, node: number | bigint): Uint8Array =>
-  cat(enc('r'), word(validator), word(node))
+  concat([utf8('r'), itob(validator), itob(node)])
 /** The booking receipt next to a permit: "b" ‖ permit key. */
-export const receiptKey = (key: Uint8Array): Uint8Array => cat(enc('b'), key)
-export const releaseKey = (target: Uint8Array): Uint8Array => cat(enc('t'), target)
-export const holdKey = (target: Uint8Array): Uint8Array => cat(enc('H'), target)
-export const calendarKey = enc('calendar')
+export const receiptKey = (key: Uint8Array): Uint8Array => concat([utf8('b'), key])
 
 export function scope(gate: number | bigint, mapping: Uint8Array): Uint8Array {
-  return sha256(cat(enc('NodeUp/v1'), word(gate), mapping))
+  return sha256(concat([utf8('NodeUp/v1'), itob(gate), mapping]))
 }
 export const nativeScope = (gate: number | bigint, members: Uint8Array[]): Uint8Array => scope(gate, nativeKey(members))
 /** Réti scope binds the key, the node's three pool slots and the hash of its sorted pool accounts. */
@@ -76,7 +51,7 @@ export const retiScope = (
   validator: number | bigint,
   node: number | bigint,
   slots: Uint8Array,
-) => scope(gate, cat(retiKey(validator, node), slots, sha256(cat(...retiMembers(slots)))))
+) => scope(gate, concat([retiKey(validator, node), slots, sha256(concat(retiMembers(slots)))]))
 
 /** Pool application accounts of a node's slots, sorted (updater.algo.ts retiMembers). */
 export function retiMembers(slots: Uint8Array): Uint8Array[] {
@@ -86,6 +61,15 @@ export function retiMembers(slots: Uint8Array): Uint8Array[] {
     if (pool !== 0n) out.push(appKey(pool))
   }
   return sortedMembers(out)
+}
+
+/** The delegation registry's program against the release pins (delegation_registry). */
+export function registryProgram(approval: Uint8Array, clear: Uint8Array): 'current' | 'v0.5.0' | 'unknown' {
+  const a = hex(sha256(approval))
+  if (hex(sha256(clear)) !== registryPins['clear-state-program']) return 'unknown'
+  if (a === registryPins['approval-program']) return 'current'
+  if (a === registryPins['v0.5.0-approval-program']) return 'v0.5.0'
+  return 'unknown'
 }
 
 // ---- delegation registry grant: A ‖ B ‖ scope ‖ expiry ‖ active (105 bytes; 1 byte for a consumed marker) ----
@@ -179,50 +163,6 @@ export function permitDeposit(kind: 'native' | 'reti', members: number): number 
 /** The CLI's flat application-call fee: 257 minimum fees (inner registry calls and opcode budget top-ups). */
 export const bookingFeeFactor = 257
 
-// ---- calendar box: 25 rows × 128 bytes (calendar.algo.ts) ----
-// row: hour tag, stake total, twelve five-minute bucket totals (millionths), small-start count, small-minute mask.
-
-export interface CalendarHour {
-  /** UNIX hour number (seconds / 3600). */
-  hour: number
-  /** Millionths of online stake reserved by larger validators (cap 100,000). */
-  reserved: number
-  buckets: number[]
-  /** Small-validator starts in this hour. */
-  starts: number
-  /** UTC minutes already taken by small starts. */
-  minutes: number[]
-}
-
-export const calendarRows = 25
-export const calendarBytes = calendarRows * 128
-
-/** Hours from the current one through the next 24, with what the calendar holds for each (empty when untagged). */
-export function decodeCalendar(table: Uint8Array | null, nowSeconds: number): CalendarHour[] {
-  const current = Math.floor(nowSeconds / 3600)
-  const out: CalendarHour[] = []
-  for (let hour = current; hour <= current + 24; hour++) {
-    const at = (hour % calendarRows) * 128
-    const live = table !== null && table.length === calendarBytes && u64(table, at) === BigInt(hour)
-    if (!live || !table) {
-      out.push({ hour, reserved: 0, buckets: Array(12).fill(0), starts: 0, minutes: [] })
-      continue
-    }
-    const mask = u64(table, at + 120)
-    const minutes: number[] = []
-    // getbit/setbit on a uint64: bit 0 is the lowest-order bit.
-    for (let m = 0; m < 60; m++) if ((mask >> BigInt(m)) & 1n) minutes.push(m)
-    out.push({
-      hour,
-      reserved: Number(u64(table, at + 8)),
-      buckets: Array.from({ length: 12 }, (_, i) => Number(u64(table, at + 16 + i * 8))),
-      starts: Number(u64(table, at + 112)),
-      minutes,
-    })
-  }
-  return out
-}
-
 // ---- Réti validator record: box "v" ‖ id on the Réti registry. id ‖ owner ‖ manager … ‖ 8 × (3 × pool app id) ----
 
 export interface RetiValidator {
@@ -233,7 +173,7 @@ export interface RetiValidator {
   nodes: Uint8Array[]
 }
 
-export const retiValidatorKey = (id: number | bigint): Uint8Array => cat(enc('v'), word(id))
+export const retiValidatorKey = (id: number | bigint): Uint8Array => concat([utf8('v'), itob(id)])
 
 export function decodeRetiValidator(v: Uint8Array, id: number | bigint): RetiValidator | null {
   if (v.length < 232 || u64(v, 0) !== BigInt(id)) return null
@@ -247,15 +187,3 @@ export function decodeRetiValidator(v: Uint8Array, id: number | bigint): RetiVal
 }
 
 export const slotPools = (slots: Uint8Array): bigint[] => [0, 1, 2].map((i) => u64(slots, i * 8))
-
-// ---- hold table (new contract): box "H" ‖ target, 40-byte entries of address ‖ until round ----
-
-export function activeHolds(v: Uint8Array | null, round: number): { holder: string; until: bigint }[] {
-  const out: { holder: string; until: bigint }[] = []
-  if (!v) return out
-  for (let at = 0; at + 40 <= v.length; at += 40) {
-    const until = u64(v, at + 32)
-    if (until > BigInt(round)) out.push({ holder: address(v.slice(at, at + 32)), until })
-  }
-  return out
-}

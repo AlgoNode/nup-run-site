@@ -5,23 +5,19 @@
 import { expect, test } from 'bun:test'
 import { decode, encode } from 'algorand-msgpack'
 import algosdk from 'algosdk'
-import { address, b64, hex } from '../src/chain'
+import { address, b64, concat, hex, itob, utf8 } from '../src/chain'
+import { activeHolds, decodeCalendar, decodeHoldTable } from '../src/contract'
 import { exportUnsigned, importSigned, splitFile } from '../src/tx'
 import { bookingGroup, bookingInput } from '../src/validator/build'
 import { findNodes, readChain } from '../src/validator/find'
 import {
-  activeHolds,
-  cat,
-  decodeCalendar,
   decodePermit,
   decodeReceipt,
-  enc,
   nativeKey,
   nativeScope,
   publicKey,
   receiptKey,
   retiScope,
-  word,
 } from '../src/validator/layout'
 import type { Source } from '../src/validator/source'
 
@@ -52,7 +48,7 @@ test('permit, receipt and calendar of the confirmed first native booking', () =>
   expect(permit.weight > 1_000_000n).toBe(true) // small-validator start
   const receipt = decodeReceipt(box(env.gate as string, receiptKey(key)) as Uint8Array)
   expect(receipt?.start).toBe(permit.start)
-  const hours = decodeCalendar(box(env.gate as string, enc('calendar')), Number(permit.start) - 3600)
+  const hours = decodeCalendar(box(env.gate as string, utf8('calendar')), Number(permit.start) - 3600)
   const h = hours.find((x) => x.hour === Math.floor(Number(permit.start) / 3600))
   expect(h?.starts).toBe(1)
   expect(h?.minutes).toEqual([Math.floor(Number(permit.start) / 60) % 60])
@@ -60,16 +56,16 @@ test('permit, receipt and calendar of the confirmed first native booking', () =>
 
 test('Réti scope matches the CLI vector (gate 9, validator 1, node 2, pools 100 and 101)', async () => {
   const v = await Bun.file(`${import.meta.dir}/release/reti-enrollment-scope.json`).json()
-  const slots = cat(word(100), word(101), word(0))
+  const slots = concat([itob(100), itob(101), itob(0)])
   expect(hex(retiScope(9, 1, 2, slots))).toBe(v.scope)
 })
 
 test('hold entries: only those running past the round count', () => {
   const a = publicKey(env.owner as string)
   const b = publicKey(env.delegate as string)
-  const table = cat(a, word(100), b, word(500))
-  expect(activeHolds(table, 200)).toEqual([{ holder: env.delegate as string, until: 500n }])
-  expect(activeHolds(null, 1)).toEqual([])
+  const table = concat([a, itob(100), b, itob(500)])
+  expect(activeHolds(decodeHoldTable(table), 200)).toEqual([{ holder: env.delegate as string, until: 500n }])
+  expect(activeHolds(decodeHoldTable(new Uint8Array()), 1)).toEqual([])
 })
 
 test.skipIf(!!process.env.NUP_DEV_RELEASE)(
@@ -85,7 +81,7 @@ test.skipIf(!!process.env.NUP_DEV_RELEASE)(
     const gate = Number(env.gate)
     const scope = nativeScope(gate, [k2, k1])
     const grant = (owner: Uint8Array, id: number) => {
-      const rec = cat(owner, publicKey(env.delegate as string), scope, word(5000), Uint8Array.of(1))
+      const rec = concat([owner, publicKey(env.delegate as string), scope, itob(5000), Uint8Array.of(1)])
       return [new Uint8Array(32).fill(id), rec] as const
     }
     const grants = [grant(k1, 7), grant(k2, 9)]
@@ -159,12 +155,12 @@ test.skipIf(!process.env.NUP_DEV_RELEASE)(
   async () => {
     const gate = Number(env.gate)
     const target = b64(Buffer.from(env.target as string, 'hex').toString('base64'))
-    const held = cat(publicKey(env.delegate as string), word(10_000))
+    const held = concat([publicKey(env.delegate as string), itob(10_000)])
     const src: Source = {
       round: async () => 40,
       time: async () => 0,
       app: async (id) => (state.apps[String(id)] as Dump['apps'][string]).app.params,
-      box: async (id, name) => (hex(name) === hex(cat(enc('H'), target)) ? held : box(String(id), name)),
+      box: async (id, name) => (hex(name) === hex(concat([utf8('H'), target])) ? held : box(String(id), name)),
       boxNames: async (id) => Object.keys(state.apps[String(id)]?.boxes ?? {}).map(b64),
       stake: async () => 0n,
       onlineStake: async () => 0n,

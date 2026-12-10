@@ -118,7 +118,12 @@ test('release, hold and calendar boxes', () => {
   const txid = new Uint8Array(32).fill(2)
   const manifest = new Uint8Array(32).fill(3)
   const r = decodeReleaseBox(Uint8Array.from([0x74, ...target]), Uint8Array.from([...txid, ...manifest]))
-  expect(r).toEqual({ target, approvalTx: 'AIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBA', manifest })
+  expect(r).toEqual({
+    target,
+    approvalId: txid,
+    approvalTx: 'AIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBA',
+    manifest,
+  })
   expect(decodeReleaseBox(Uint8Array.from([0x48, ...target]), new Uint8Array(64))).toBeNull()
   const entry = (fill: number, until: number) => {
     const e = new Uint8Array(40)
@@ -128,8 +133,8 @@ test('release, hold and calendar boxes', () => {
   }
   const table = decodeHoldTable(Uint8Array.from([...entry(0, 100), ...entry(0, 200)]))
   expect(table).toEqual([
-    { address: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ', until: 100n },
-    { address: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ', until: 200n },
+    { holder: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ', until: 100n },
+    { holder: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ', until: 200n },
   ])
   const cal = new Uint8Array(25 * 128)
   const dv = new DataView(cal.buffer)
@@ -138,7 +143,11 @@ test('release, hold and calendar boxes', () => {
   dv.setBigUint64(8, 12_000n)
   dv.setBigUint64(112, 3n)
   dv.setBigUint64(128, 499_999n) // a past hour
-  expect(decodeCalendar(cal, now)).toEqual([{ hour: 500_000, booked: 12_000, smallStarts: 3 }])
+  const hours = decodeCalendar(cal, now)
+  expect(hours.map((h) => h.hour)).toEqual(Array.from({ length: 25 }, (_, i) => 500_000 + i))
+  expect(hours[0]).toMatchObject({ hour: 500_000, reserved: 12_000, starts: 3 })
+  // Every other row is untagged or a past hour (499,999 sits in the row of 500,001): empty.
+  expect(hours.slice(1).every((h) => h.reserved === 0 && h.starts === 0)).toBe(true)
 })
 
 test('manifest summary: version and the platforms carrying the target', () => {

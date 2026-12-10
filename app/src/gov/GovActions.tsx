@@ -2,9 +2,9 @@
 // Governance.tsx mounts it lazily below "Who governs". It checks the connected address against the gate state (no
 // algosdk) and loads the action panels only for a role holder; anyone else gets a one-line hint.
 import { lazy, Suspense } from 'react'
-import type { GateState, Program } from '../contract'
+import { type GateState, hasMethod, type Program } from '../contract'
 import { useSession } from '../session'
-import { anyRole, hasMethod, rolesOf } from './roles'
+import { anyRole, rolesOf } from './roles'
 
 /** A release the governance view knows about: approved (a `t` box) or under vote (from history). */
 export interface KnownRelease {

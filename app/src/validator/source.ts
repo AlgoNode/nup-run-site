@@ -1,7 +1,6 @@
 // What the Validator view reads from algod, behind one small interface so tests can replay a captured private
 // ledger. The live source uses the configured algod's REST API (no algosdk on the find path).
-import type { AppParams } from '../chain'
-import { b64 } from '../chain'
+import { type AppParams, b64, boxValue, getJson } from '../chain'
 import { cfg } from '../config'
 
 export interface Source {
@@ -17,28 +16,14 @@ export interface Source {
   onlineStake(): Promise<bigint>
 }
 
-const toB64 = (b: Uint8Array): string => btoa(String.fromCharCode(...b))
-
 export function liveSource(base = cfg.algod): Source {
-  const get = async <T>(path: string, missing?: number): Promise<T | null> => {
-    const res = await fetch(base + path, { headers: { accept: 'application/json' } })
-    if (missing && res.status === missing) return null
-    if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`)
-    return (await res.json()) as T
-  }
-  const must = async <T>(path: string): Promise<T> => (await get<T>(path)) as T
+  const must = <T>(path: string): Promise<T> => getJson<T>(base, path)
   return {
     round: async () => (await must<{ 'last-round': number }>('/v2/status'))['last-round'],
     time: async (round) =>
       (await must<{ block: { ts: number } }>(`/v2/blocks/${round}?format=json&header-only=true`)).block.ts,
     app: async (id) => (await must<{ params: AppParams }>(`/v2/applications/${id}`)).params,
-    box: async (app, name) => {
-      const r = await get<{ value: string }>(
-        `/v2/applications/${app}/box?name=${encodeURIComponent(`b64:${toB64(name)}`)}`,
-        404,
-      )
-      return r ? b64(r.value) : null
-    },
+    box: (app, name) => boxValue(app, name, base),
     boxNames: async (app) => {
       // Newer algod pages with max/next; older ones ignore both and return every name.
       const out: Uint8Array[] = []

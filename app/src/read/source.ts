@@ -6,9 +6,8 @@
 //   /versions answers 403/404 or fails. Unfiltered indexer searches time out; every query here is filtered.
 // Loaded lazily with history: algosdk decodes the blocks.
 import algosdk from 'algosdk'
-import { b64 } from '../chain'
+import { b64, getJson, HttpError } from '../chain'
 import { cfg } from '../config'
-import { getJson, HttpError } from './rest'
 
 /** A top-level application call to the gate, as recorded on chain. */
 export interface GateCall {

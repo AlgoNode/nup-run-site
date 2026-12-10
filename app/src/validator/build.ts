@@ -4,21 +4,12 @@
 // transaction carries a random 8-byte note and the application call omits the genesis ID.
 // Loaded lazily with the actions: this module pulls in algosdk through tx.ts.
 import algosdk from 'algosdk'
+import { concat, equal } from '../chain'
+import { calendarBytes, calendarKey, releaseKey } from '../contract'
 import { call, group, payment } from '../tx'
 import type { Chain, Node, Release } from './find'
 import { live } from './find'
-import {
-  bookingFeeFactor,
-  calendarBytes,
-  calendarKey,
-  cat,
-  equal,
-  permitDeposit,
-  receiptKey,
-  releaseKey,
-  retiValidatorKey,
-  smallMarker,
-} from './layout'
+import { bookingFeeFactor, permitDeposit, receiptKey, retiValidatorKey, smallMarker } from './layout'
 
 export interface BookingInput {
   kind: 'native' | 'reti'
@@ -83,7 +74,7 @@ export function bookingGroup(
     : call(
         {
           method: 'bookNative',
-          args: [...release, cat(...i.members), cat(...i.grants), i.requested],
+          args: [...release, concat(i.members), concat(i.grants), i.requested],
           sender: i.delegate,
           accounts: i.accounts,
           apps: [i.delegation],
@@ -204,7 +195,7 @@ export function cancelGroup(i: CancelInput, sp: algosdk.SuggestedParams): algosd
   const pad = Math.max(0, Math.ceil(bytes / 1024) - refs)
   const args = i.reti_
     ? [i.reti_.validator, BigInt(i.reti_.node), i.reti_.slots, i.grants[0] as Uint8Array]
-    : [cat(...i.members), cat(...i.grants)]
+    : [concat(i.members), concat(i.grants)]
   return [
     call(
       {

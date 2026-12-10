@@ -1,8 +1,8 @@
 // Picks a release the page knows (approved or under vote) or takes its daemon and manifest digests typed by hand.
 import { useEffect, useState } from 'react'
-import { short } from '../chain'
+import { hex, short } from '../chain'
 import type { KnownRelease } from './GovActions'
-import { parseDigest, toHex } from './roles'
+import { parseDigest } from './roles'
 
 export interface Picked {
   target: Uint8Array
@@ -25,14 +25,14 @@ export function ReleasePicker({
 }) {
   const list = releases.filter((r) => r.approved || !approvedOnly)
   // Options are keyed by their digests, so a refreshed list never moves the selection to another release.
-  const id = (r: KnownRelease) => `${toHex(r.target)}/${toHex(r.manifest)}`
+  const id = (r: KnownRelease) => `${hex(r.target)}/${hex(r.manifest)}`
   const [pick, setPick] = useState(initial?.target ? 'hand' : list[0] ? id(list[0]) : 'hand')
   const [t, setT] = useState(initial?.target ?? '')
   const [m, setM] = useState(initial?.manifest ?? '')
   const chosen = pick === 'hand' ? null : list.find((r) => id(r) === pick)
   const target = chosen ? chosen.target : parseDigest(t)
   const man = chosen ? chosen.manifest : parseDigest(m)
-  const key = `${target ? toHex(target) : ''}/${man ? toHex(man) : ''}`
+  const key = `${target ? hex(target) : ''}/${man ? hex(man) : ''}`
   // biome-ignore lint/correctness/useExhaustiveDependencies: key carries the digests
   useEffect(() => onChange(target && (man || !manifest) ? { target, manifest: man } : null), [key, manifest])
   return (
@@ -42,7 +42,7 @@ export function ReleasePicker({
         <select value={pick} onChange={(e) => setPick(e.target.value)}>
           {list.map((r) => (
             <option key={id(r)} value={id(r)}>
-              {r.label ?? short(toHex(r.target), 8)} · {r.approved ? 'approved' : 'under vote'}
+              {r.label ?? short(hex(r.target), 8)} · {r.approved ? 'approved' : 'under vote'}
             </option>
           ))}
           <option value="hand">Enter digests by hand</option>
@@ -67,8 +67,7 @@ export function ReleasePicker({
       )}
       {chosen && (
         <p className="hint">
-          target <code>{short(toHex(chosen.target), 8)}</code> · manifest{' '}
-          <code>{short(toHex(chosen.manifest), 8)}</code>
+          target <code>{short(hex(chosen.target), 8)}</code> · manifest <code>{short(hex(chosen.manifest), 8)}</code>
         </p>
       )}
     </div>

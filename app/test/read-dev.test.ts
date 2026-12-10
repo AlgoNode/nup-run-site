@@ -118,7 +118,7 @@ t('5 seats: one reject raises the threshold, holds and attestations show, abstai
     { kind: 'approve', hash: hex(growth) },
     { kind: 'approve', hash: hex(approve) },
   ]
-  const hold = [{ address: seats[2] as string, until: 40_000n }]
+  const hold = [{ holder: seats[2] as string, until: 40_000n }]
   expect(tally(ballots, hex(approve), hold)).toEqual({
     approvals: [0, 4],
     rejects: [1],

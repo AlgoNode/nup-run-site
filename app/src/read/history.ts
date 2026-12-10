@@ -4,9 +4,9 @@
 // Loaded lazily (algosdk) after the status has rendered.
 import { sha256 } from '@noble/hashes/sha2.js'
 import algosdk from 'algosdk'
-import { hex } from '../chain'
+import { hex, itob } from '../chain'
 import arc56 from '../generated/Updater.arc56.json'
-import { type DecodedEvent, eventDecoder, itob } from '../tx'
+import { type DecodedEvent, eventDecoder } from '../tx'
 import type { GateCall } from './source'
 import { verdictName } from './tally'
 

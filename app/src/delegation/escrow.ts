@@ -3,11 +3,10 @@
 // confirmed payment in the block payset, then settle (deposit, registry call with the inclusion proof, close to B)
 // or refund (close back to A after the last settlement round).
 import algosdk from 'algosdk'
-import { concat, itob, utf8 } from '../tx'
+import { b64, concat, equal, fromHex, hex, itob, utf8 } from '../chain'
 import {
   candidate,
   type DelegationRequest,
-  fromHex,
   keyOf,
   lastSettleRound,
   params,
@@ -23,8 +22,6 @@ export interface Escrow {
   lsig: algosdk.LogicSigAccount
 }
 
-const bytesEqual = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i])
-
 /**
  * compile_delegation: the template with TMPL_GRANT substituted, compiled as-is and again with
  * `#pragma autosalt false`. Different bytes mean algod salted an on-curve program hash: null (choose a new nonce).
@@ -35,15 +32,15 @@ export async function compileEscrow(
   r: DelegationRequest,
 ): Promise<Escrow | null> {
   const p = params(r)
-  const source = teal.replace('TMPL_GRANT', Array.from(p, (x) => x.toString(16).padStart(2, '0')).join(''))
+  const source = teal.replace('TMPL_GRANT', hex(p))
   const nl = source.indexOf('\n')
   const plain = `${source.slice(0, nl + 1)}#pragma autosalt false\n${source.slice(nl + 1)}`
   const [a, b] = await Promise.all([algod.compile(source).do(), algod.compile(plain).do()])
-  const program = Uint8Array.from(atob(a.result), (c) => c.charCodeAt(0))
-  const unsalted = Uint8Array.from(atob(b.result), (c) => c.charCodeAt(0))
-  if (!bytesEqual(program, unsalted)) return null
+  const program = b64(a.result)
+  const unsalted = b64(b.result)
+  if (!equal(program, unsalted)) return null
   // AVM 13 `pushbytes` of the 112-byte literal opens the program, as the registry rebuilds it.
-  if (!bytesEqual(program.slice(0, 115), concat([Uint8Array.of(0x0d, 0x80, 0x70), p])))
+  if (!equal(program.slice(0, 115), concat([Uint8Array.of(0x0d, 0x80, 0x70), p])))
     throw new Error('algod compiled an unexpected escrow program')
   const lsig = new algosdk.LogicSigAccount(program)
   return { program, address: lsig.address().toString(), lsig }

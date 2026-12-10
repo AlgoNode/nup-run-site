@@ -1,11 +1,13 @@
 // Delegation for validators: a new delegate B, the grant request and escrow, settle, revoke and refund
 // (lib/delegation.sh in the browser). The Validator view mounts it lazily.
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { address, fromHex, hex, toB64 } from '../chain'
 import { cfg } from '../config'
 import template from '../generated/escrow.teal?raw'
 import { useSession } from '../session'
-import { algod, concat, itob } from '../tx'
+import { algod } from '../tx'
 import { TxFlow } from '../ui/TxFlow'
+import { retiValidatorKey } from '../validator/layout'
 import { type NewDelegate, newDelegate, qrSvg } from './delegate'
 import {
   box,
@@ -21,12 +23,9 @@ import {
   watch,
 } from './escrow'
 import {
-  addressOf,
   type DelegationRequest,
   decodeGrant,
   fileName,
-  fromHex,
-  hexOf,
   keyOf,
   lastSettleRound,
   nativeScope,
@@ -52,7 +51,6 @@ const algo = (micro: number) => `${(micro / 1e6).toFixed(6)} ALGO`
 const fmt = (n: number) => n.toLocaleString('en')
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 const tip = async () => Number((await algod.status().do()).lastRound)
-const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b))
 
 /** The live terms every new request needs: registry version, genesis, minimum fee and the current round. */
 async function chainTerms(): Promise<Pick<Terms, 'version' | 'genesis' | 'minFee' | 'start' | 'registry'>> {
@@ -65,7 +63,7 @@ async function chainTerms(): Promise<Pick<Terms, 'version' | 'genesis' | 'minFee
   if (!p) throw new Error(`delegation registry ${cfg.registry} not found`)
   return {
     version: registryVersion(p.approvalProgram, p.clearStateProgram),
-    genesis: b64(sp.genesisHash ?? new Uint8Array()),
+    genesis: toB64(sp.genesisHash ?? new Uint8Array()),
     minFee: Number(sp.minFee),
     start,
     registry: cfg.registry,
@@ -217,7 +215,7 @@ function DelegatePicker({ onChange }: { onChange: (b: string | null) => void }) 
             spellCheck={false}
             onChange={(e) => {
               try {
-                onChange(addressOf(keyOf(e.target.value.trim())))
+                onChange(address(keyOf(e.target.value.trim())))
               } catch {
                 onChange(null)
               }
@@ -313,7 +311,7 @@ function NewGrant({ owner, onDelegate, onRequest }: DelegationProps & { onReques
         scope = nativeScope(cfg.appId, list.length ? list : [a])
       } else {
         const v = Number(reti.validator)
-        const record = await box(algod, cfg.reti, concat([Uint8Array.of(0x76), itob(v)]))
+        const record = await box(algod, cfg.reti, retiValidatorKey(v))
         if (!record) throw new Error(`Réti validator ${v} not found`)
         const n = retiNode(cfg.appId, v, Number(reti.node), record)
         if (n.owner !== a) throw new Error(`Réti validator ${v} is owned by ${n.owner}; that account pays as A`)
@@ -402,7 +400,7 @@ function Revoke({ initial, onRequest }: { initial: string; onRequest: (r: Saved)
       const t = await chainTerms()
       if (!g.active || t.start >= g.expiry) throw new Error('delegated authority has already ended')
       if (t.version !== 2) throw new Error('revocation needs the current registry')
-      const scope = hexOf(keyOf(grant))
+      const scope = hex(keyOf(grant))
       onRequest(
         await prepare(algod, template, { ...t, owner: g.owner, delegate: g.owner, expiry: g.expiry, scope, kind: 1 }),
       )
@@ -461,7 +459,7 @@ function Request({
       try {
         if (!e) {
           const sp = await algod.getTransactionParams().do()
-          if (req.genesis !== b64(sp.genesisHash ?? new Uint8Array()) || req.registry !== cfg.registry)
+          if (req.genesis !== toB64(sp.genesisHash ?? new Uint8Array()) || req.registry !== cfg.registry)
             throw new Error(`this request is for another network or registry (${req.registry})`)
           e = await verify(algod, template, req)
           if (live) setEscrow(e)
@@ -519,7 +517,7 @@ function Request({
 
   const facts: [string, string][] = [
     [revoke ? 'Owner A (pays, gets D back)' : 'Owner A (sender, refund address)', req.owner],
-    revoke ? ['Revokes grant', addressOf(fromHex(req.scope))] : ['Delegate B', req.delegate],
+    revoke ? ['Revokes grant', address(fromHex(req.scope))] : ['Delegate B', req.delegate],
     ['Escrow D', req.escrow],
     ['Amount', `${algo(req.amount)} (${fmt(req.amount)} microAlgos)`],
     [revoke ? 'Grant expiry' : 'Expiry', `round ${fmt(req.expiry)}`],
