@@ -8,13 +8,13 @@
 //   algocfg set -d $NET/Node -p DisableAPIAuth -v true; algocfg set -d $NET/Node -p EnableDeveloperAPI -v true
 //   goal network start -r $NET        # NUP_LEDGER_DATA=$NET/Node, NUP_LEDGER_BANK=the Bank address from genesis.json
 // Seat, attester and bank keys are generated here and live in memory only.
-import { beforeAll, describe, expect, mock, test } from 'bun:test'
-import { join } from 'node:path'
+import { beforeAll, describe, expect, test } from 'bun:test'
 import algosdk from 'algosdk'
+import { type LedgerEnv, ledgerEnv, stageGate } from './ledger/gate'
 
-const dev = process.env.NUP_DEV_RELEASE
-const ledger = process.env.NUP_LEDGER
-const run = !!(dev && ledger && process.env.NUP_LEDGER_DATA && process.env.NUP_LEDGER_BANK)
+const env = ledgerEnv()
+const ledger = env?.ledger
+const run = !!env
 
 type Builders = typeof import('../src/gov/build')
 type Tx = typeof import('../src/tx')
@@ -41,10 +41,6 @@ async function send(txns: algosdk.Transaction[]): Promise<number> {
   })
   return (await tx.submit(signed)).round
 }
-async function compile(path: string): Promise<Uint8Array> {
-  const r = await algod.compile(await Bun.file(path).text()).do()
-  return new Uint8Array(Buffer.from(r.result, 'base64'))
-}
 async function global(key: Uint8Array): Promise<Uint8Array | null> {
   const app = await algod.getApplicationByID(appId).do()
   const kv = app.params?.globalState?.find((s) => Buffer.from(s.key).equals(Buffer.from(key)))
@@ -62,92 +58,11 @@ const row = (r: { summary: [string, string][] }, k: string) => r.summary.find(([
 
 describe.skipIf(!run)('governor-votes on a private ledger', () => {
   beforeAll(async () => {
-    const arc56 = await Bun.file(join(dev as string, 'contract', 'Updater.arc56.json')).json()
-    const pins = await Bun.file(join(dev as string, 'lib', 'contract-pins.json')).json()
-    const errors = { approval: { sourceInfo: arc56.sourceInfo.approval.sourceInfo } }
-    mock.module('../src/generated/Updater.arc56.json', () => ({ default: { ...arc56, sourceInfo: errors } }))
-    mock.module('../src/generated/contract-pins.json', () => ({ default: pins }))
-    // Fund a generated bank from the genesis account through goal, then everything else in process.
-    const p = Bun.spawnSync([
-      `${process.env.HOME}/go/bin/goal`,
-      'clerk',
-      'send',
-      '-d',
-      process.env.NUP_LEDGER_DATA as string,
-      '-f',
-      process.env.NUP_LEDGER_BANK as string,
-      '-t',
-      addr(bank),
-      '-a',
-      '1000000000',
-    ])
-    if (p.exitCode !== 0) throw new Error(`goal clerk send failed: ${p.stderr}`)
-    let sp = await algod.getTransactionParams().do()
-    const pay = (to: string, amount: number) =>
-      algosdk.makePaymentTxnWithSuggestedParamsFromObject({
-        sender: addr(bank),
-        receiver: to,
-        amount,
-        suggestedParams: sp,
-      })
-    const signBank = (t: algosdk.Transaction) => algosdk.signTransaction(t, bank.sk).blob
-    const confirm = async (t: algosdk.Transaction) => {
-      await algod.sendRawTransaction(signBank(t)).do()
-      return algosdk.waitForConfirmation(algod, t.txID(), 8)
-    }
-    for (const a of [...seats, attester]) await confirm(pay(addr(a), 5_000_000))
-    const empty = { numUint: 0, numByteSlice: 0 }
-    const reg = await confirm(
-      algosdk.makeApplicationCreateTxnFromObject({
-        sender: addr(bank),
-        suggestedParams: sp,
-        onComplete: algosdk.OnApplicationComplete.NoOpOC,
-        approvalProgram: await compile(join(dev as string, 'contract/delegation/approval.teal')),
-        clearProgram: await compile(join(dev as string, 'contract/delegation/clear.teal')),
-        numGlobalInts: 0,
-        numGlobalByteSlices: 0,
-        numLocalInts: 0,
-        numLocalByteSlices: 0,
-      }),
-    )
-    const registry = Number(reg.applicationIndex)
-    await confirm(pay(algosdk.getApplicationAddress(registry).toString(), 100_000))
-    const create = new algosdk.ABIMethod(arc56.methods.find((m: { name: string }) => m.name === 'create'))
-    const approval = await compile(join(dev as string, 'contract/approval.teal'))
-    const hash = Buffer.from(await crypto.subtle.digest('SHA-256', approval as BufferSource)).toString('hex')
-    expect(hash).toBe(pins['approval-program'])
-    sp = await algod.getTransactionParams().do()
-    const types = create.args.map((x) => x.type as algosdk.ABIType)
-    const gate = await confirm(
-      algosdk.makeApplicationCreateTxnFromObject({
-        sender: addr(bank),
-        suggestedParams: { ...sp, flatFee: true, fee: 20_000n },
-        onComplete: algosdk.OnApplicationComplete.NoOpOC,
-        approvalProgram: approval,
-        clearProgram: await compile(join(dev as string, 'contract/clear.teal')),
-        numGlobalInts: 11,
-        numGlobalByteSlices: 41,
-        numLocalInts: 0,
-        numLocalByteSlices: 0,
-        extraPages: 2,
-        foreignApps: [registry],
-        appArgs: [
-          create.getSelector(),
-          ...[seats.map(addr), addr(seats[0] as algosdk.Account), 0, registry].map((v, i) =>
-            (types[i] as algosdk.ABIType).encode(v),
-          ),
-        ],
-      }),
-    )
-    appId = Number(gate.applicationIndex)
-    await confirm(pay(algosdk.getApplicationAddress(appId).toString(), 2_000_000))
-    const g = globalThis as Record<string, unknown>
-    g.__NUP__ = { ...(g.__NUP__ as object), appId: String(appId), algod: ledger, network: 'private' }
+    appId = (await stageGate(env as LedgerEnv, seats.map(addr), [...seats, attester].map(addr), bank)).appId
     b = await import('../src/gov/build')
     tx = await import('../src/tx')
     bytes = await import('../src/chain')
     contract = await import('../src/contract')
-    void empty
   }, 60_000)
 
   test('the gate runs the staged program and the app drives it', async () => {

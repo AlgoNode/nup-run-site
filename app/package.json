@@ -12,11 +12,13 @@
     "test": "bun test"
   },
   "dependencies": {
+    "@algorandfoundation/algokit-utils": "8.2.2",
     "@base-ui/react": "^1.9.0",
     "@galaxypay/use-wallet-lute": "^1.1.0",
     "@noble/hashes": "2",
     "@perawallet/use-wallet-pera": "^1.0.0",
     "@scure/base": "^2.5.1",
+    "@txnlab/nfd-sdk": "2.1.0",
     "@txnlab/use-wallet": "5",
     "@txnlab/use-wallet-defly": "^5.4.3",
     "@txnlab/use-wallet-react": "5",

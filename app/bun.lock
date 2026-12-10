@@ -5,11 +5,13 @@
     "": {
       "name": "nup-run-app",
       "dependencies": {
+        "@algorandfoundation/algokit-utils": "8.2.2",
         "@base-ui/react": "^1.9.0",
         "@galaxypay/use-wallet-lute": "^1.1.0",
         "@noble/hashes": "2",
         "@perawallet/use-wallet-pera": "^1.0.0",
         "@scure/base": "^2.5.1",
+        "@txnlab/nfd-sdk": "2.1.0",
         "@txnlab/use-wallet": "5",
         "@txnlab/use-wallet-defly": "^5.4.3",
         "@txnlab/use-wallet-react": "5",
@@ -34,6 +36,8 @@
     },
   },
   "packages": {
+    "@algorandfoundation/algokit-utils": ["@algorandfoundation/algokit-utils@8.2.2", "", { "dependencies": { "buffer": "^6.0.3" }, "peerDependencies": { "algosdk": "^3.0.0" } }, "sha512-cDlukxXRHEIWR9Iae/Jnxl0Z5JUuHTdVbGpGgFUBxaHCSVxb+VUE5b0fsuSOmUvAEyFiMLe7PLb9DCv0xjdE5Q=="],
+
     "@apideck/better-ajv-errors": ["@apideck/better-ajv-errors@0.3.7", "", { "dependencies": { "jsonpointer": "^5.0.1", "leven": "^3.1.0" }, "peerDependencies": { "ajv": ">=8" } }, "sha512-TajUJwGWbDwkCx/CZi7tRE8PVB7simCvKJfHUsSdvps+aTM/PDPP4gkLmKnc+x3CE//y9i/nj74GqdL/hwk7Iw=="],
 
     "@babel/code-frame": ["@babel/code-frame@7.29.17", "", { "dependencies": { "@babel/helper-validator-identifier": "^7.29.17", "js-tokens": "^4.0.0", "picocolors": "^1.1.1" } }, "sha512-IdlVpcDeoDATtN2cfmnVk0A4XJKhu7SlpGuSaiOFdko09YC1MD07WokWUSEdw5R2o4o8VObX2LzViQW6VXnzkA=="],
@@ -391,6 +395,8 @@
     "@tanstack/store": ["@tanstack/store@0.11.3", "", {}, "sha512-/Mt3h2Qe67HmRMc5SJ+8jM2Fp7O4fBbwOlS0ujUvx34KgAvkvdLSHrJatv0PJG5fbvlDsACTawMMY4ptCpVI8w=="],
 
     "@trickfilm400/rollup-plugin-off-main-thread": ["@trickfilm400/rollup-plugin-off-main-thread@3.0.0-pre1", "", { "dependencies": { "ejs": "^3.1.10", "json5": "^2.2.3", "magic-string": "^0.30.21", "string.prototype.matchall": "^4.0.12" } }, "sha512-/67zpWDBLV+oYAEL682s1ktXL0HgqX76f6gaVGkGnVZlBbm1zd0v4Bz8MFF2GGhoX9rvfq3KSQHubFHwa6w6/Q=="],
+
+    "@txnlab/nfd-sdk": ["@txnlab/nfd-sdk@2.1.0", "", { "dependencies": { "@algorandfoundation/algokit-utils": "^8.2.2" }, "peerDependencies": { "algosdk": "^3.6.0" } }, "sha512-KKTkrM603HvypEmoXsC6BYvfp2ox8PnALJcFxCimnf2GOEMj+iHKIu/2g0G2OR5xm84N1Q9CrSlaKCOlQ3raGg=="],
 
     "@txnlab/use-wallet": ["@txnlab/use-wallet@5.4.3", "", { "dependencies": { "@tanstack/store": "0.11.3", "tweetnacl": "1.0.3" }, "peerDependencies": { "algosdk": "^3.7.0" } }, "sha512-soy3tnmd734qVbBx8pH/pJCviD4uPkJI45MJldKuQb04wh4D/KXieYZOW1nI34TYb2Gs6IYmw2cbGaO+lXXZ/A=="],
 

@@ -6,6 +6,7 @@ import { short } from '../chain'
 import { cfg } from '../config'
 import { useSession } from '../session'
 import { type Chain, findNodes, type Node, readChain } from '../validator/find'
+import { Governors } from '../validator/GovernorsPanel'
 import { NodeCard } from '../validator/NodeCard'
 import { liveSource } from '../validator/source'
 
@@ -65,6 +66,7 @@ export default function Validator() {
           {chain && ` · round ${chain.gate.round.toLocaleString('en')}`}
         </p>
       </div>
+      <Governors />
       <form
         className="panel find"
         onSubmit={(e) => {
