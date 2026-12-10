@@ -47,7 +47,10 @@ export function call(spec: CallSpec, sp: algosdk.SuggestedParams): algosdk.Trans
   if (!m) throw new Error(`this gate's program has no ${spec.method}`)
   if (m.args.length !== spec.args.length) throw new Error(`${spec.method}: expected ${m.args.length} arguments`)
   const appId = spec.appId ?? cfg.appId
-  const appArgs = [m.getSelector(), ...m.args.map((a, i) => (a.type as algosdk.ABIType).encode(spec.args[i] as algosdk.ABIValue))]
+  const appArgs = [
+    m.getSelector(),
+    ...m.args.map((a, i) => (a.type as algosdk.ABIType).encode(spec.args[i] as algosdk.ABIValue)),
+  ]
   return algosdk.makeApplicationCallTxnFromObject({
     sender: spec.sender,
     appIndex: appId,
@@ -130,20 +133,27 @@ export interface DecodedEvent {
   name: string
   args: Record<string, algosdk.ABIValue>
 }
-const events = ((arc56 as unknown as { events?: EventJson[] }).events ?? []).map((e) => {
-  const tuple = algosdk.ABIType.from(`(${e.args.map((a) => a.type).join(',')})`) as algosdk.ABITupleType
-  const sig = `${e.name}(${e.args.map((a) => a.type).join(',')})`
-  const selector = algosdk.ABIMethod.fromSignature(`${sig}void`).getSelector()
-  return { ...e, tuple, selector }
-})
-
-export function decodeEvent(log: Uint8Array): DecodedEvent | null {
-  if (log.length < 4) return null
-  const e = events.find((x) => x.selector.every((b, i) => log[i] === b))
-  if (!e) return null
-  const values = e.tuple.decode(log.slice(4)) as algosdk.ABIValue[]
-  return { name: e.name, args: Object.fromEntries(e.args.map((a, i) => [a.name ?? `arg${i}`, values[i] as algosdk.ABIValue])) }
+/** Builds an ARC-28 decoder for an ARC-56's events (the release's by default; tests pass another release's). */
+export function eventDecoder(arc: { events?: EventJson[] }): (log: Uint8Array) => DecodedEvent | null {
+  const known = (arc.events ?? []).map((e) => {
+    const tuple = algosdk.ABIType.from(`(${e.args.map((a) => a.type).join(',')})`) as algosdk.ABITupleType
+    const sig = `${e.name}(${e.args.map((a) => a.type).join(',')})`
+    const selector = algosdk.ABIMethod.fromSignature(`${sig}void`).getSelector()
+    return { ...e, tuple, selector }
+  })
+  return (log) => {
+    if (log.length < 4) return null
+    const e = known.find((x) => x.selector.every((b, i) => log[i] === b))
+    if (!e) return null
+    const values = e.tuple.decode(log.slice(4)) as algosdk.ABIValue[]
+    return {
+      name: e.name,
+      args: Object.fromEntries(e.args.map((a, i) => [a.name ?? `arg${i}`, values[i] as algosdk.ABIValue])),
+    }
+  }
 }
+
+export const decodeEvent = eventDecoder(arc56 as unknown as { events?: EventJson[] })
 
 /** goal's unsigned file: each transaction as a msgpack SignedTxn without a signature, concatenated. */
 export function exportUnsigned(txns: algosdk.Transaction[]): Uint8Array {

@@ -139,3 +139,23 @@ footer { padding: 1rem 0 1.25rem; }
 .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .field { display: grid; gap: 0.25rem; }
 .field input, .field select, .field textarea { font: inherit; padding: 0.4rem 0.5rem; border-radius: 6px; border: 1px solid var(--nu-border); background: var(--nu-card); color: var(--nu-fg); }
+
+/* Governance read (P2): proposals with their tally, attestations, history and the scan-range form. */
+.proposal { display: grid; gap: .3rem; padding: .75rem 0; border-top: 1px solid var(--nu-hair); }
+.proposal:first-of-type { border-top: 0; }
+.proposal p { margin: 0; }
+.tally { font-size: var(--text-secondary); }
+.attests { display: flex; flex-wrap: wrap; gap: .35rem; }
+.badge-warn { border-color: var(--nu-warn); color: var(--nu-warn); }
+.stale { margin: .5rem 0 0; padding-left: 1.1rem; font-size: var(--text-secondary); }
+.history { list-style: none; margin: 0; padding: 0; font-size: var(--text-secondary); }
+.history li { display: grid; grid-template-columns: 6.5rem 1fr auto; gap: .75rem; padding: .4rem 0; border-bottom: 1px solid var(--nu-hair); overflow-wrap: anywhere; }
+.history .h-round { font-family: var(--font-mono); color: var(--nu-muted); }
+.history .h-decision span:nth-child(2) { font-weight: 600; }
+.tx { color: var(--nu-accent); font-size: var(--text-label); }
+.scan { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .75rem; }
+.scan input { font: inherit; width: 9rem; padding: .4rem .5rem; border-radius: 6px; border: 1px solid var(--nu-border); background: var(--nu-card); color: var(--nu-fg); }
+@media (max-width: 40rem) {
+  .history li { grid-template-columns: 1fr auto; }
+  .history .h-round { grid-column: 1 / -1; }
+}
