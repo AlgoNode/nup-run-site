@@ -9,6 +9,9 @@ export type ManifestRead =
   | { state: 'mismatch' }
   | { state: 'error'; message: string }
 
+/** Manifest reads keyed by digest (algod target or manifest, hex): the view labels releases with them. */
+export type Labels = Map<string, ManifestRead>
+
 interface ManifestJson {
   schema?: number
   artifacts?: Record<string, { version?: string; algod_sha256?: string }>

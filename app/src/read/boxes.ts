@@ -1,5 +1,5 @@
-// The gate's governance boxes: approved releases (t), hold tables (H) and the booking calendar. Plain REST reads
-// (no algosdk).
+// The gate's governance boxes: approved releases (t), release proposals (p), hold tables (H) and the booking
+// calendar. Plain REST reads (no algosdk).
 import { b64, boxValue, equal, getJson, hex } from '../chain'
 import { cfg } from '../config'
 import {
@@ -7,13 +7,17 @@ import {
   calendarKey,
   decodeCalendar,
   decodeHoldTable,
+  decodeProposal,
   decodeReleaseBox,
   type HoldEntry,
   type ReleaseBox,
+  type ReleaseProposal,
 } from '../contract'
 
 export interface GateBoxes {
   releases: ReleaseBox[]
+  /** On-chain release proposals (gates with proposeRelease; none on older programs). */
+  proposals: ReleaseProposal[]
   /** Hold tables by target digest (hex). */
   holds: Map<string, HoldEntry[]>
   /** Null when the gate has no calendar box. */
@@ -29,8 +33,8 @@ async function boxNames(appId: number, prefixes: string): Promise<Uint8Array[]> 
 }
 
 export async function readBoxes(appId: number, nowSeconds = Date.now() / 1000): Promise<GateBoxes> {
-  const names = await boxNames(appId, 'tHc')
-  const out: GateBoxes = { releases: [], holds: new Map(), calendar: null }
+  const names = await boxNames(appId, 'tpHc')
+  const out: GateBoxes = { releases: [], proposals: [], holds: new Map(), calendar: null }
   await Promise.all(
     names.map(async (name) => {
       const tag = String.fromCharCode(name[0] ?? 0)
@@ -41,10 +45,14 @@ export async function readBoxes(appId: number, nowSeconds = Date.now() / 1000): 
       if (tag === 't') {
         const r = decodeReleaseBox(name, value)
         if (r) out.releases.push(r)
+      } else if (tag === 'p') {
+        const p = decodeProposal(name, value)
+        if (p) out.proposals.push(p)
       } else if (tag === 'H') out.holds.set(hex(name.slice(1)), decodeHoldTable(value))
       else out.calendar = decodeCalendar(value, nowSeconds)
     }),
   )
   out.releases.sort((a, b) => hex(a.target).localeCompare(hex(b.target)))
+  out.proposals.sort((a, b) => hex(a.manifest).localeCompare(hex(b.manifest)))
   return out
 }

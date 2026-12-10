@@ -1,63 +1,23 @@
-import { sha512_256 } from '@noble/hashes/sha2.js'
 // History and tally for the next contract (reject, hold, abstain, checkIn, attestRelease, autoattest), from calls
 // built with that contract's ARC-56. Set NUP_DEV_RELEASE to a staged release dir (contract/Updater.arc56.json);
 // skipped when unset, because no released NodeUp ships that ABI yet.
 
 import { expect, test } from 'bun:test'
-import { createHash } from 'node:crypto'
 import algosdk from 'algosdk'
 import { hex } from '../src/chain'
 import { type Ballot, decodeGlobal, num } from '../src/contract'
 import { derive, makeAbi, releaseBallot } from '../src/read/history'
-import type { GateCall } from '../src/read/source'
 import { ballotStatus, openProposals, tally } from '../src/read/tally'
+import { calls as helpers, itob, sha } from './calls'
 import { syntheticState } from './state'
 
 const dir = process.env.NUP_DEV_RELEASE
 const arc = dir ? await Bun.file(`${dir}/contract/Updater.arc56.json`).json() : null
 const t = dir ? test : test.skip
-
-type EventJson = { name: string; args: { type: string }[] }
-const methods = arc
-  ? (arc.methods as ConstructorParameters<typeof algosdk.ABIMethod>[0][]).map((m) => new algosdk.ABIMethod(m))
-  : []
-const method = (name: string) => methods.find((m) => m.name === name) as algosdk.ABIMethod
+const { method, event, call } = helpers(arc)
 const seats = Array.from({ length: 5 }, (_, i) => algosdk.encodeAddress(new Uint8Array(32).fill(i + 1)))
 const robot = algosdk.encodeAddress(new Uint8Array(32).fill(9))
 
-function event(name: string, values: algosdk.ABIValue[]): Uint8Array {
-  const e = (arc.events as EventJson[]).find((x) => x.name === name) as EventJson
-  const types = e.args.map((a) => a.type).join(',')
-  // ARC-28: SHA-512/256 of "Name(types)" without a return type (the compiled contract logs 0446ba9d for
-  // GrowthReserveChanged(uint64,uint64)).
-  const sel = sha512_256(new TextEncoder().encode(`${name}(${types})`)).slice(0, 4)
-  return Uint8Array.from([...sel, ...algosdk.ABIType.from(`(${types})`).encode(values)])
-}
-
-let n = 0
-function call(sender: string, name: string, args: algosdk.ABIValue[], logs: Uint8Array[], round = 1000 + n): GateCall {
-  const m = method(name)
-  n++
-  return {
-    round,
-    time: 1_800_000_000 + round,
-    txid: `TX${n}`,
-    sender,
-    appArgs: [
-      m.getSelector(),
-      ...m.args.map((a, i) => (a.type as algosdk.ABIType).encode(args[i] as algosdk.ABIValue)),
-    ],
-    logs,
-    create: false,
-  }
-}
-
-const sha = (...parts: Uint8Array[]) => new Uint8Array(createHash('sha256').update(Buffer.concat(parts)).digest())
-const itob = (v: bigint) => {
-  const b = new Uint8Array(8)
-  new DataView(b.buffer).setBigUint64(0, v)
-  return b
-}
 const T = new Uint8Array(32).fill(0xaa)
 const M = new Uint8Array(32).fill(0xbb)
 const R = new Uint8Array(32).fill(0xcc)

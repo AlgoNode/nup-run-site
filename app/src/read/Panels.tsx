@@ -1,14 +1,15 @@
-// Governance read panels below "Who governs": open proposals with their tally, approved releases and history.
-// Presentational only: the data comes from the boxes (REST) and the lazily loaded history chunk.
+// Governance read panels below "Who governs": releases grouped by version (proposals, digests with their vote state,
+// attestations, history lines), other open matters, and the rest of the history. Presentational only: the data comes
+// from the boxes (REST), the lazily loaded history chunk and read/versions.ts.
 import { type ReactNode, useState } from 'react'
-import { hex, short } from '../chain'
+import { short } from '../chain'
 import { cfg } from '../config'
-import { activeHolds, type Ballot, type HoldEntry, type ReleaseBox } from '../contract'
-import type { GateBoxes } from './boxes'
-import type { Attestation, Part, Proposal } from './history'
+import type { Ballot, HoldEntry } from '../contract'
+import type { Attestation, HistoryItem, Part, Proposal } from './history'
 import type { HistoryState } from './live'
-import type { ManifestRead } from './manifest'
-import { ballotStatus, openProposals, tally, verdictName } from './tally'
+import type { Labels, ManifestRead } from './manifest'
+import { ballotStatus, openProposals, type Tally, tally, verdictName } from './tally'
+import type { ByVersion, DigestRow, ReleaseProposalRow, VersionGroup } from './versions'
 
 export const ROUND_SECONDS = 2.8
 const MAX_SCAN = 30_000
@@ -29,9 +30,6 @@ export function Tx({ id }: { id: string }) {
     </a>
   )
 }
-
-/** Labels for release digests: "4.4.1" from the manifest when it was read, else the digest. */
-export type Labels = Map<string, ManifestRead>
 
 export function TargetLabel({ target, labels }: { target: string; labels: Labels }) {
   const m = labels.get(target)
@@ -69,7 +67,6 @@ function manifestNote(m: ManifestRead | undefined): string {
 }
 
 function Attestations({ list }: { list: Attestation[] }) {
-  if (!list.length) return <span className="hint">no attestations</span>
   return (
     <span className="attests">
       {list.map((a) => (
@@ -87,9 +84,9 @@ export interface PanelsProps {
   ballots: (Ballot | null)[]
   sequence: bigint
   round: number
-  boxes: GateBoxes | null
   history: HistoryState | null
   labels: Labels
+  grouped: ByVersion
   onScan: (from: number, to: number) => void
 }
 
@@ -98,63 +95,36 @@ const seatOf = (seats: string[], addr: string) => {
   return i < 0 ? short(addr) : `seat ${i}`
 }
 
-function holdsOn(boxes: GateBoxes | null, target: string | undefined, round: number): HoldEntry[] {
-  if (!boxes || !target) return []
-  return activeHolds(boxes.holds.get(target) ?? [], round)
+function Holds({ holds, seats, round }: { holds: HoldEntry[]; seats: string[]; round: number }) {
+  return holds.map((h) => (
+    <span key={h.holder} className="bad">
+      {' '}
+      · on hold by {seatOf(seats, h.holder)} until round {h.until.toLocaleString('en')} (
+      {duration(h.until - BigInt(round))})
+    </span>
+  ))
 }
 
-function ProposalRow({ p, props }: { p: Proposal; props: PanelsProps }) {
-  const { seats, ballots, round, boxes, labels, history } = props
-  const release = p.method === 'approveRelease'
-  const holds = release ? holdsOn(boxes, p.target, round) : []
-  const t = tally(ballots, p.ballot, holds)
-  const attests = history?.model?.attestations.filter((a) => a.target === p.target) ?? []
-  const m = p.manifest ? labels.get(p.manifest) : undefined
+function TallyLine({ t, seats, round, release }: { t: Tally; seats: string[]; round: number; release: boolean }) {
   return (
-    <div className="proposal">
-      <div className="proposal-head">
-        <strong>
-          <Parts parts={p.parts} labels={labels} />
-        </strong>
-        {release && m?.state === 'ok' && <span className="hint"> · {m.platforms.join(', ')}</span>}
-      </div>
-      {release && p.target && p.manifest && (
-        <p className="hint">
-          target <code title={p.target}>{p.target.slice(0, 8)}…</code> · manifest{' '}
-          <code title={p.manifest}>{p.manifest.slice(0, 8)}…</code> ({manifestNote(m)}) · ballot{' '}
-          <code title={p.ballot}>{p.ballot.slice(0, 8)}…</code>
-        </p>
-      )}
-      <p className="tally">
-        {t.approvals.length} approve{release && ` · ${t.rejects.length} reject`} · needs {t.needed} of {seats.length}
-        {t.holds.map((h) => (
-          <span key={h.holder} className="bad">
-            {' '}
-            · on hold by {seatOf(seats, h.holder)} until round {h.until.toLocaleString('en')} (
-            {duration(h.until - BigInt(round))})
-          </span>
-        ))}
-      </p>
-      {release && seats.length < 5 && t.rejects.length > 0 && (
-        <p className="hint">With {seats.length} seats a reject does not raise the threshold.</p>
-      )}
-      {release && <Attestations list={attests} />}
-    </div>
+    <p className="tally">
+      {t.approvals.length} approve{release && ` · ${t.rejects.length} reject`} · needs {t.needed} of {seats.length}
+      <Holds holds={t.holds} seats={seats} round={round} />
+    </p>
   )
 }
 
+/** Open matters that are not about a release (those are under their version), and ballots the history can't name. */
 export function OpenProposals(props: PanelsProps) {
-  const { ballots, sequence, history, round, boxes, labels, seats } = props
+  const { ballots, sequence, history, round, labels, seats } = props
   const proposals = history?.model?.proposals ?? new Map<string, Proposal>()
-  const open = openProposals(proposals, sequence)
-  const known = new Set(open.map((p) => p.target).filter(Boolean))
-  // Holds on releases nobody has voted on yet still block their approval.
-  const holdOnly = [...(boxes?.holds.keys() ?? [])].filter((t) => !known.has(t) && holdsOn(boxes, t, round).length > 0)
+  const open = openProposals(proposals, sequence).filter((p) => p.method !== 'approveRelease')
   const stale: ReactNode[] = []
   const unknown = new Map<string, number[]>()
   ballots.forEach((b, seat) => {
     const s = ballotStatus(b, proposals, sequence)
-    if (s.kind === 'stale')
+    // Stale release ballots show in "Who governs" and under their version.
+    if (s.kind === 'stale' && s.proposal.method !== 'approveRelease')
       stale.push(
         <li key={seats[seat]}>
           <Parts parts={s.proposal.parts} labels={labels} />{' '}
@@ -165,31 +135,22 @@ export function OpenProposals(props: PanelsProps) {
       )
     if (s.kind === 'unknown' && b) unknown.set(b.hash, [...(unknown.get(b.hash) ?? []), seat])
   })
-  const empty = !open.length && !holdOnly.length && !stale.length && !unknown.size
+  const empty = !open.length && !stale.length && !unknown.size
   return (
     <section className="panel">
-      <h2>Open proposals</h2>
+      <h2>Other open proposals</h2>
       <p className="hint">
-        Ballots at sequence {String(sequence)}. A decision needs more than half the seats
+        Admins, guardian, policy and release removals. Ballots at sequence {String(sequence)}. A decision needs more
+        than half the seats
         {seats.length >= 5 ? ', plus one approval for each reject' : ''}.
       </p>
-      {empty && <p className="hint">{history?.model ? 'No open proposals.' : 'Reading history…'}</p>}
+      {empty && <p className="hint">{history?.model ? 'None open.' : 'Reading history…'}</p>}
       {open.map((p) => (
-        <ProposalRow key={p.ballot} p={p} props={props} />
-      ))}
-      {holdOnly.map((t) => (
-        <div className="proposal" key={t}>
+        <div className="proposal" key={p.ballot}>
           <strong>
-            Release <TargetLabel target={t} labels={labels} />
+            <Parts parts={p.parts} labels={labels} />
           </strong>
-          <p className="tally bad">
-            {holdsOn(boxes, t, round).map((h) => (
-              <span key={h.holder}>
-                on hold by {seatOf(seats, h.holder)} until round {h.until.toLocaleString('en')} (
-                {duration(h.until - BigInt(round))}){' '}
-              </span>
-            ))}
-          </p>
+          <TallyLine t={tally(ballots, p.ballot)} seats={seats} round={round} release={false} />
         </div>
       ))}
       {[...unknown].map(([hash, seatList]) => (
@@ -207,77 +168,155 @@ export function OpenProposals(props: PanelsProps) {
   )
 }
 
-function ReleaseRow({ r, props }: { r: ReleaseBox; props: PanelsProps }) {
-  const target = hex(r.target)
-  const manifest = hex(r.manifest)
-  const m = props.labels.get(manifest)
-  const approval = props.history?.model?.approvals.get(target)
-  const attests = props.history?.model?.attestations.filter((a) => a.target === target) ?? []
+const stateText: Record<DigestRow['state'], string> = {
+  approved: 'approved',
+  hold: 'on hold',
+  open: 'open ballot',
+  rejected: 'rejected at this sequence',
+  removed: 'removed',
+  awaiting: 'awaiting votes',
+  lapsed: 'not decided (ballots from earlier sequences)',
+}
+
+function Digest({ d, props }: { d: DigestRow; props: PanelsProps }) {
+  const { labels, seats, round } = props
+  const m = labels.get(d.target)
+  const badge = d.state === 'approved' ? 'badge badge-accent' : d.state === 'open' ? 'badge' : 'badge badge-warn'
   return (
-    <tr>
-      <td>{m?.state === 'ok' ? m.version : <span className="hint">—</span>}</td>
-      <td>
-        {m?.state === 'ok' ? (
-          m.platforms.join(', ')
-        ) : (
-          <span title={manifestNote(m)}>
-            manifest <code title={manifest}>{manifest.slice(0, 8)}…</code>
-          </span>
+    <div className="proposal">
+      <div>
+        <strong>
+          {m?.state === 'ok' ? m.platforms.join(', ') : 'algod'} <code title={d.target}>{d.target.slice(0, 12)}…</code>
+        </strong>{' '}
+        <span className={badge}>{stateText[d.state]}</span>
+      </div>
+      <p className="hint">
+        {d.manifest && (
+          <>
+            manifest <code title={d.manifest}>{d.manifest.slice(0, 8)}…</code> ({manifestNote(labels.get(d.manifest))})
+          </>
         )}
-      </td>
-      <td>
-        <code title={target}>{target.slice(0, 8)}…</code>
-      </td>
-      <td>
-        {approval ? `round ${approval.round.toLocaleString('en')} ` : ''}
-        <Tx id={r.approvalTx} />
-      </td>
-      <td>
-        <Attestations list={attests} />
-      </td>
-    </tr>
+        {d.ballot && (
+          <>
+            {d.manifest && ' · '}ballot <code title={d.ballot.ballot}>{d.ballot.ballot.slice(0, 8)}…</code>
+          </>
+        )}
+      </p>
+      {d.approval && (
+        <p className="tally">
+          Approved{d.approval.round ? ` at round ${d.approval.round.toLocaleString('en')}` : ''}{' '}
+          {d.approval.txid && <Tx id={d.approval.txid} />}
+        </p>
+      )}
+      {d.tally && <TallyLine t={d.tally} seats={seats} round={round} release />}
+      {!d.tally && d.holds.length > 0 && (
+        <p className="tally">
+          No ballot at this sequence
+          <Holds holds={d.holds} seats={seats} round={round} />
+        </p>
+      )}
+      {d.state === 'rejected' && <p className="hint">The rejects leave too few seats to reach a majority.</p>}
+      {d.tally && seats.length < 5 && d.tally.rejects.length > 0 && (
+        <p className="hint">With {seats.length} seats a reject does not raise the threshold.</p>
+      )}
+    </div>
   )
 }
 
-export function ApprovedReleases(props: PanelsProps) {
-  const releases = props.boxes?.releases ?? []
+function ProposedBy({ p }: { p: ReleaseProposalRow }) {
+  return (
+    <li>
+      Manifest <code title={p.manifest}>{p.manifest.slice(0, 8)}…</code> · {p.digests.length} digest
+      {p.digests.length === 1 ? '' : 's'} ·{' '}
+      {p.by ? (
+        <>
+          proposed by <code title={p.by}>{short(p.by)}</code>{' '}
+          {p.automated && <span className="badge">automated attester</span>} at round {p.round?.toLocaleString('en')}{' '}
+          {p.txid && <Tx id={p.txid} />}
+        </>
+      ) : (
+        <span className="hint">proposer not in the history read yet</span>
+      )}
+    </li>
+  )
+}
+
+function Version({ g, props }: { g: VersionGroup; props: PanelsProps }) {
+  const approved = g.digests.filter((d) => d.state === 'approved').length
+  return (
+    <details className="version" open={g.open}>
+      <summary>
+        <span>{g.version ? `Algorand ${g.version}` : 'Unknown version'}</span>{' '}
+        {g.open && <span className="badge badge-accent">voting open</span>}{' '}
+        <span className="hint">
+          {approved} of {g.digests.length} approved
+          {g.source === 'manifest' && ' · version from the manifest (no proposal on chain)'}
+        </span>
+      </summary>
+      {g.proposals.length > 0 && (
+        <ul className="stale">
+          {g.proposals.map((p) => (
+            <ProposedBy key={p.manifest} p={p} />
+          ))}
+        </ul>
+      )}
+      {g.digests.map((d) => (
+        <div key={d.target}>
+          <Digest d={d} props={props} />
+          {g.attestations.some((a) => a.target === d.target) && (
+            <Attestations list={g.attestations.filter((a) => a.target === d.target)} />
+          )}
+        </div>
+      ))}
+      {g.items.length > 0 && <Lines items={g.items} labels={props.labels} />}
+    </details>
+  )
+}
+
+export function Versions(props: PanelsProps) {
+  const { versions } = props.grouped
   return (
     <section className="panel">
-      <h2>Approved releases</h2>
-      {!props.boxes && <p className="hint">Reading release boxes…</p>}
-      {props.boxes && !releases.length && <p className="hint">No approved releases.</p>}
-      {releases.length > 0 && (
-        <div className="table-box">
-          <table>
-            <thead>
-              <tr>
-                <th>Version</th>
-                <th>Platforms</th>
-                <th>algod SHA-256</th>
-                <th>Approved</th>
-                <th>Attestations</th>
-              </tr>
-            </thead>
-            <tbody>
-              {releases.map((r) => (
-                <ReleaseRow key={hex(r.target)} r={r} props={props} />
-              ))}
-            </tbody>
-          </table>
-        </div>
+      <h2>Releases by version</h2>
+      <p className="hint">
+        Voting sessions grouped by the Algorand version the gate's release proposal names (gates without proposals: the
+        version in the release manifest); open voting first.
+      </p>
+      {!versions.length && (
+        <p className="hint">{props.history?.model ? 'No release has been proposed or voted on.' : 'Reading…'}</p>
       )}
+      {versions.map((g) => (
+        <Version key={g.version ?? ''} g={g} props={props} />
+      ))}
     </section>
   )
 }
 
-export function History({ history, labels, round, onScan }: PanelsProps) {
+function Lines({ items, labels }: { items: HistoryItem[]; labels: Labels }) {
+  return (
+    <ol className="history">
+      {items.map((it, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: one call can emit several lines
+        <li key={`${it.txid}${i}`} className={`h-${it.kind}`}>
+          <span className="h-round">{it.round.toLocaleString('en')}</span>
+          <span>
+            <Parts parts={it.parts} labels={labels} />
+          </span>
+          <Tx id={it.txid} />
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+export function History({ history, labels, round, onScan, grouped }: PanelsProps) {
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const model = history?.model
   const head = history?.head ?? 0
   return (
     <section className="panel">
-      <h2>History</h2>
+      <h2>Other governance history</h2>
       <p className="hint">
         {history?.source
           ? `From ${history.source === 'time travel' ? 'time travel (/versions and blocks)' : `the indexer (${cfg.indexer})`}; new blocks scanned up to round ${head.toLocaleString('en')}.`
@@ -285,21 +324,8 @@ export function History({ history, labels, round, onScan }: PanelsProps) {
         {model && model.unknown > 0 && ` ${model.unknown} calls by methods this release does not describe are hidden.`}
       </p>
       {history?.error && <p className="notice">History: {history.error}</p>}
-      {model && !model.items.length && <p className="hint">No governance events yet.</p>}
-      {model && model.items.length > 0 && (
-        <ol className="history">
-          {model.items.map((it, i) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: one call can emit several lines
-            <li key={`${it.txid}${i}`} className={`h-${it.kind}`}>
-              <span className="h-round">{it.round.toLocaleString('en')}</span>
-              <span>
-                <Parts parts={it.parts} labels={labels} />
-              </span>
-              <Tx id={it.txid} />
-            </li>
-          ))}
-        </ol>
-      )}
+      {model && !grouped.other.length && <p className="hint">No other governance events yet.</p>}
+      {grouped.other.length > 0 && <Lines items={grouped.other} labels={labels} />}
       {history?.source && (
         <form
           className="scan"
