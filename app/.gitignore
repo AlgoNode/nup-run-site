@@ -3,3 +3,4 @@ src/generated/
 .local/
 dist/
 .build/
+test/release

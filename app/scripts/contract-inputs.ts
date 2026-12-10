@@ -12,4 +12,12 @@ const arc56 = await Bun.file(join(release, 'contract', 'Updater.arc56.json')).js
 const { name, methods, state, events, structs } = arc56
 await Bun.write(join(out, 'Updater.arc56.json'), `${JSON.stringify({ name, methods, state, events, structs })}\n`)
 await Bun.write(join(out, 'contract-pins.json'), Bun.file(join(release, 'lib', 'contract-pins.json')))
+// Delegation: the registry pins and the escrow template the CLI compiles (lib/delegation.sh compile_delegation).
+await Bun.write(join(out, 'delegation-pins.json'), Bun.file(join(release, 'lib', 'delegation-pins.json')))
+await Bun.write(join(out, 'escrow.teal'), Bun.file(join(release, 'contract', 'delegation', 'escrow.teal')))
+// The release's shared test vectors, for app tests only (never bundled).
+const fixtures = join(import.meta.dir, '..', 'test', 'release')
+mkdirSync(fixtures, { recursive: true })
+for (const f of new Bun.Glob('*.json').scanSync(join(release, 'tests', 'fixtures')))
+  await Bun.write(join(fixtures, f), Bun.file(join(release, 'tests', 'fixtures', f)))
 console.log(`contract inputs: ${name}, ${methods.length} methods, from ${release}`)

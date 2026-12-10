@@ -20,6 +20,7 @@
     "@txnlab/use-wallet": "5",
     "@txnlab/use-wallet-defly": "^5.4.3",
     "@txnlab/use-wallet-react": "5",
+    "algorand-msgpack": "1.1.0",
     "algosdk": "3",
     "qrcode": "^1.5.4",
     "react": "19",

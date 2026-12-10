@@ -22,12 +22,16 @@ const manager = new WalletManager({
 })
 
 function Area({ initialOpen }: { initialOpen: boolean }) {
-  const { wallets, activeAddress, activeWallet } = useWallet()
+  const { wallets, activeAddress, activeWallet, signTransactions } = useWallet()
   const [open, setOpen] = useState(initialOpen)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
-    setSession({ address: activeAddress, wallet: activeWallet?.metadata.name ?? null })
-  }, [activeAddress, activeWallet])
+    setSession({
+      address: activeAddress,
+      wallet: activeWallet?.metadata.name ?? null,
+      signer: activeAddress ? (txns, indexes) => signTransactions(txns, indexes) : undefined,
+    })
+  }, [activeAddress, activeWallet, signTransactions])
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Trigger className="btn">
