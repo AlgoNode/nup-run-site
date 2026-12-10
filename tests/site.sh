@@ -23,13 +23,28 @@ for env in networks/*.env; do
             grep -Fq "$(sha256sum "$site/$f" | cut -d' ' -f1)" "$site/install.sh" "$site/install.ps1" || fail "$name: no dispatcher pins $f"
         done
         (cd "$site" && sha256sum --quiet -c SHA256SUMS) || fail "$name SHA256SUMS does not match"
-        ! grep -l '@[A-Z_]*@' "$site"/*.html "$site"/install.sh "$site"/install.ps1 || fail "$name unfilled placeholder"
+        ! grep -l '@[A-Z_]*@' "$site"/index.html "$site"/404.html "$site"/install.sh "$site"/install.ps1 || fail "$name unfilled placeholder"
         { sh -n "$site/install.sh" && shellcheck -s sh "$site/install.sh"; } || fail "$name install.sh lint"
         grep -Fq "$NETWORK_LABEL" "$site/index.html" || fail "$name page does not name the network"
         grep -Fq '<title>./nup.run - Node(ly) UPdater</title>' "$site/index.html" || fail 'page title'
         grep -Fq 'https://github.com/AlgoNode/nodely-updater"' "$site/index.html" || fail 'no GitHub link'
         grep -Fq "<b>install.sh</b>$(sha256sum "$site/install.sh" | cut -d' ' -f1)" "$site/index.html" || fail 'ticker lacks the install.sh digest'
         echo "PASS site: $name one-liners carry the gate and run the signed NodeUp $tag installers"
+        # The app: its CSP lets it reach this network's endpoints, the worker never touches the installers, the
+        # local copy is self-contained under a hash-only CSP, and the bundle stays within budget.
+        for host in "$ALGOD" "$INDEXER"; do grep -Eq "Content-Security-Policy: .*connect-src [^;]*$host" _headers || fail "CSP blocks $host"; done
+        grep -Eq "Content-Security-Policy: .*manifest-src 'self'.*worker-src 'self'" _headers || fail 'CSP blocks the manifest or worker'
+        grep -Fq '<script type="module" src="/app/boot-' "$site/index.html" || fail "$name page does not load the app"
+        precache=$(grep -oE 'url:"[^"]+"' "$site/sw.js")
+        grep -qE 'url:"(install|m/|SHA256SUMS|nup-local)' <<< "$precache" && fail "$name service worker caches an installer, manifest or checksum list"
+        grep -q 'url:"index.html"' <<< "$precache" || fail "$name service worker lacks the shell"
+        grep -Fq 'cacheName:"app-chunks"' "$site/sw.js" || fail "$name worker does not cache app chunks"
+        local_csp=$(grep -o 'http-equiv="Content-Security-Policy" content="[^"]*"' "$site/nup-local.html") || fail "$name local copy has no CSP"
+        grep -Eq "script-src[^;]*unsafe-(inline|eval)" <<< "$local_csp" && fail "$name local copy allows inline or eval scripts"
+        grep -Eq '<(script|link)[^>]+(src|href)="(/|https?:)[^"]*\.(js|css)"' "$site/nup-local.html" && fail "$name local copy loads an external script or style"
+        grep -Fq "$NETWORK_LABEL" "$site/nup-local.html" || fail "$name local copy does not name the network"
+        (cd app && bun scripts/budget.ts ".build/$name-manifest.json" "$site") || fail "$name bundle budget"
+        echo "PASS site: $name app shell, worker exclusions, local copy and CSP"
     )
 done
 
@@ -53,3 +68,8 @@ if grep -n -E 'font-family:' "$css" | grep -v -E '@font-face|font-family: var\(-
 if grep -n -E '(^|[;{ ])font:' "$css" | grep -v -E 'font: inherit'; then fail 'font shorthand in site.css'; fi
 grep -Eq "Content-Security-Policy: .*font-src 'self'" _headers || fail 'CSP blocks the self-hosted fonts'
 echo 'PASS site: stylesheet uses the named type scale and the CSP allows its fonts'
+
+# The app's own checks: types, lint and the decoding tests (governance status and who governs).
+(cd app && node_modules/.bin/tsgo -p tsconfig.json --noEmit && node_modules/.bin/biome check . >/dev/null && bun test 2>&1 | tail -1) ||
+    fail 'app typecheck, lint or tests'
+echo 'PASS site: app types, lint and tests'

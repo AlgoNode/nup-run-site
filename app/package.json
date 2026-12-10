@@ -1,0 +1,40 @@
+{
+  "name": "nup-run-app",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "build:local": "vite build --mode singlefile",
+    "dev": "vite",
+    "typecheck": "tsgo -p tsconfig.json --noEmit",
+    "lint": "biome check .",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@base-ui/react": "^1.9.0",
+    "@galaxypay/use-wallet-lute": "^1.1.0",
+    "@noble/hashes": "2",
+    "@perawallet/use-wallet-pera": "^1.0.0",
+    "@scure/base": "^2.5.1",
+    "@txnlab/use-wallet": "5",
+    "@txnlab/use-wallet-defly": "^5.4.3",
+    "@txnlab/use-wallet-react": "5",
+    "algosdk": "3",
+    "qrcode": "^1.5.4",
+    "react": "19",
+    "react-dom": "19"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "@types/bun": "^1.4.5",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@typescript/native-preview": "^7.0.0-dev.20260707.2",
+    "@vitejs/plugin-react": "^6.3.1",
+    "vite": "8",
+    "vite-plugin-singlefile": "^2.3.4",
+    "workbox-build": "^7.4.1"
+  }
+}
