@@ -3,9 +3,11 @@
 // listed daemon digest; a digest no proposal lists cannot be approved there.
 import { useEffect, useState } from 'react'
 import { hex, short } from '../chain'
+import { cfg } from '../config'
 import { hasMethod, type ReleaseProposal } from '../contract'
+import { readProposals } from '../read/boxes'
 import type { KnownRelease } from './GovActions'
-import { approvedOf, fetchManifest, type ManifestProposal, readProposals } from './propose'
+import { approvedOf, fetchManifest, type ManifestProposal } from './propose'
 import { parseDigest } from './roles'
 
 /** A release proposal with the platform keys its manifest gives each digest (null when the mirror lacks it). */
@@ -32,7 +34,7 @@ export function useProposals(key?: unknown): ProposedRelease[] | null | undefine
   useEffect(() => {
     if (!on) return
     let live = true
-    readProposals()
+    readProposals(cfg.appId)
       .then((ps) =>
         Promise.all(
           ps.map(async (p) => {

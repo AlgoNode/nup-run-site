@@ -4,7 +4,7 @@
 // state: approved from the t box, the tally from the seats' current ballots, holds from the H box; history only adds
 // who proposed, when, and the lines. Pure: types only from the history chunk.
 import { hex } from '../chain'
-import { activeHolds, type Ballot, type HoldEntry } from '../contract'
+import { activeHolds, type Ballot, type HoldEntry, newerFirst } from '../contract'
 import type { GateBoxes } from './boxes'
 import type { Attestation, HistoryItem, Model, Proposal } from './history'
 import type { Labels } from './manifest'
@@ -68,8 +68,6 @@ export interface Seats {
   sequence: bigint
   round: number
 }
-
-const newer = (a: string, b: string) => b.localeCompare(a, 'en', { numeric: true })
 
 export function byVersion(model: Model | null, boxes: GateBoxes | null, labels: Labels, seats: Seats): ByVersion {
   // Release proposals: the box is the record; the event names the proposer.
@@ -161,9 +159,9 @@ export function byVersion(model: Model | null, boxes: GateBoxes | null, labels: 
   const approved = versions
     .filter((g) => g.version && g.digests.some((d) => d.state === 'approved'))
     .map((g) => g.version as string)
-    .sort(newer)[0]
+    .sort(newerFirst)[0]
   for (const g of versions) {
-    const current = !approved || (g.version !== null && newer(g.version, approved) <= 0)
+    const current = !approved || (g.version !== null && newerFirst(g.version, approved) <= 0)
     g.open = g.digests.some(
       (d) => d.state === 'open' || d.state === 'rejected' || d.state === 'hold' || (d.state === 'awaiting' && current),
     )
@@ -171,7 +169,7 @@ export function byVersion(model: Model | null, boxes: GateBoxes | null, labels: 
   versions.sort((a, b) => {
     if (a.open !== b.open) return a.open ? -1 : 1
     if (!a.version || !b.version) return a.version ? -1 : b.version ? 1 : 0
-    return newer(a.version, b.version)
+    return newerFirst(a.version, b.version)
   })
   return { versions, other }
 }

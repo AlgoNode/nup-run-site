@@ -125,6 +125,9 @@ export function decodeProposal(name: Uint8Array, value: Uint8Array): ReleaseProp
   return { manifest: name.slice(1), version, digests }
 }
 
+/** Orders "major.minor.patch" strings newest first (numeric per part). */
+export const newerFirst = (a: string, b: string): number => b.localeCompare(a, 'en', { numeric: true })
+
 /** Deposit the gate charges for a proposal of `count` digests (paid in the payment just before the call). */
 export const proposalDeposit = (count: number): number => 2500 + 400 * (57 + 32 * count)
 

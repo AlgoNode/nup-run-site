@@ -170,7 +170,7 @@ describe.skipIf(!run)('governor-votes on a private ledger', () => {
 
   // PR2: approveRelease needs the manifest's proposal. m1 lists t1 (a seat proposes), m2 lists t2 (the attester).
   test('a seat and the automated attester propose; repeats, unlisted digests and wrong deposits are refused', async () => {
-    const { readProposals } = await import('../src/gov/propose')
+    const { readProposals } = await import('../src/read/boxes')
     const propose = (who: algosdk.Account, manifest: Uint8Array, version: bigint[], ...digests: Uint8Array[]) =>
       act(who, { method: 'proposeRelease', args: [...version, manifest, bytes.concat(digests)] })
     const bySeat = await propose(seats[0] as algosdk.Account, m1, [5n, 3n, 0n], t1, t3)
@@ -188,7 +188,7 @@ describe.skipIf(!run)('governor-votes on a private ledger', () => {
     expect(byBot.review.txns[0]?.payment?.amount).toBe(38_100n)
     expect(byBot.sim.events.find((x) => x.name === 'ReleaseProposed')?.args.field2).toBe(1n)
     // The version on chain is the proposal's, read back from the p boxes.
-    expect((await readProposals()).map((p) => [p.version, p.digests.length])).toEqual([
+    expect((await readProposals(appId)).map((p) => [p.version, p.digests.length])).toEqual([
       ['5.3.1', 1],
       ['5.3.0', 2],
     ])

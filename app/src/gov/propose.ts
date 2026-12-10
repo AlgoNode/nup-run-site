@@ -1,8 +1,9 @@
 // Release proposals for the action panels: what a manifest proposes (its one version and its distinct algod digests,
 // as GOVERNANCE.md "Propose a release" derives them with jq) and the gate's p boxes. No algosdk here.
-import { b64, boxValue, concat, equal, fromHex, getJson, hex, sha256, short } from '../chain'
+import { boxValue, concat, equal, fromHex, hex, sha256, short } from '../chain'
 import { cfg } from '../config'
 import { decodeProposal, proposalKey, type ReleaseProposal } from '../contract'
+import { mirrorBytes } from '../read/manifest'
 
 export interface ManifestProposal {
   manifest: Uint8Array
@@ -51,10 +52,8 @@ export async function manifestProposal(bytes: Uint8Array, digest: Uint8Array): P
 
 /** A manifest from the mirror, accepted only when its bytes hash to the digest (1 MiB at most, as the node reads). */
 export async function fetchManifest(digest: Uint8Array): Promise<ManifestProposal> {
-  const res = await fetch(`${cfg.mirror}/${hex(digest)}.json`)
-  if (res.status === 404) throw new Error(`the mirror ${cfg.mirror} has no manifest ${short(hex(digest), 8)}`)
-  if (!res.ok) throw new Error(`mirror: HTTP ${res.status}`)
-  const bytes = new Uint8Array(await res.arrayBuffer())
+  const bytes = await mirrorBytes(hex(digest))
+  if (!bytes) throw new Error(`the mirror ${cfg.mirror} has no manifest ${short(hex(digest), 8)}`)
   if (bytes.length > 1_048_576) throw new Error('the manifest is over 1 MiB; nodes refuse it')
   return manifestProposal(bytes, digest)
 }
@@ -64,26 +63,6 @@ export async function readProposal(manifest: Uint8Array): Promise<ReleaseProposa
   const key = proposalKey(manifest)
   const value = await boxValue(cfg.appId, key)
   return value && decodeProposal(key, value)
-}
-
-/** Every release proposal on the gate (p boxes), newest version first. */
-export async function readProposals(): Promise<ReleaseProposal[]> {
-  const r = await getJson<{ boxes: { name: string }[] }>(cfg.algod, `/v2/applications/${cfg.appId}/boxes`)
-  const names = r.boxes.map((b) => b64(b.name)).filter((n) => n.length === 33 && n[0] === 0x70)
-  const out = await Promise.all(
-    names.map(async (n) => {
-      const value = await boxValue(cfg.appId, n)
-      return value && decodeProposal(n, value)
-    }),
-  )
-  const key = (p: ReleaseProposal) => p.version.split('.').map(BigInt)
-  return out
-    .filter((p): p is ReleaseProposal => p !== null)
-    .sort((a, b) => {
-      const [x, y] = [key(a), key(b)]
-      for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return (y[i] as bigint) > (x[i] as bigint) ? 1 : -1
-      return hex(a.manifest) < hex(b.manifest) ? -1 : 1
-    })
 }
 
 /** Whether the proposal of `manifest` lists `target`, as approveRelease and lib/ledger.sh check_proposal require. */

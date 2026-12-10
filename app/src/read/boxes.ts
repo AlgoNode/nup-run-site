@@ -10,6 +10,7 @@ import {
   decodeProposal,
   decodeReleaseBox,
   type HoldEntry,
+  newerFirst,
   type ReleaseBox,
   type ReleaseProposal,
 } from '../contract'
@@ -32,8 +33,9 @@ async function boxNames(appId: number, prefixes: string): Promise<Uint8Array[]> 
     .filter((n) => n.length > 0 && prefixes.includes(String.fromCharCode(n[0] ?? 0)))
 }
 
-export async function readBoxes(appId: number, nowSeconds = Date.now() / 1000): Promise<GateBoxes> {
-  const names = await boxNames(appId, 'tpHc')
+/** Reads the gate's boxes whose tag is in `tags` (all governance boxes by default). */
+export async function readBoxes(appId: number, nowSeconds = Date.now() / 1000, tags = 'tpHc'): Promise<GateBoxes> {
+  const names = await boxNames(appId, tags)
   const out: GateBoxes = { releases: [], proposals: [], holds: new Map(), calendar: null }
   await Promise.all(
     names.map(async (name) => {
@@ -53,6 +55,10 @@ export async function readBoxes(appId: number, nowSeconds = Date.now() / 1000): 
     }),
   )
   out.releases.sort((a, b) => hex(a.target).localeCompare(hex(b.target)))
-  out.proposals.sort((a, b) => hex(a.manifest).localeCompare(hex(b.manifest)))
+  out.proposals.sort((a, b) => newerFirst(a.version, b.version) || hex(a.manifest).localeCompare(hex(b.manifest)))
   return out
 }
+
+/** Every release proposal on the gate (p boxes), newest version first. */
+export const readProposals = async (appId: number): Promise<ReleaseProposal[]> =>
+  (await readBoxes(appId, undefined, 'p')).proposals

@@ -32,6 +32,14 @@ export function summarise(bytes: Uint8Array, target?: string): ManifestRead {
   }
 }
 
+/** A manifest's bytes from the mirror, or null when the mirror has none. Callers check the bytes' SHA-256. */
+export async function mirrorBytes(sha: string): Promise<Uint8Array | null> {
+  const res = await fetch(`${cfg.mirror}/${sha}.json`)
+  if (res.status === 404) return null
+  if (!res.ok) throw new Error(`mirror: HTTP ${res.status}`)
+  return new Uint8Array(await res.arrayBuffer())
+}
+
 const cache = new Map<string, Promise<ManifestRead>>()
 
 export function readManifest(sha: string, target?: string): Promise<ManifestRead> {
@@ -40,10 +48,8 @@ export function readManifest(sha: string, target?: string): Promise<ManifestRead
   if (!p) {
     p = (async (): Promise<ManifestRead> => {
       try {
-        const res = await fetch(`${cfg.mirror}/${sha}.json`)
-        if (res.status === 404) return { state: 'absent' }
-        if (!res.ok) return { state: 'error', message: `HTTP ${res.status}` }
-        const bytes = new Uint8Array(await res.arrayBuffer())
+        const bytes = await mirrorBytes(sha)
+        if (!bytes) return { state: 'absent' }
         if (hex(await sha256(bytes)) !== sha) return { state: 'mismatch' }
         return summarise(bytes, target)
       } catch (e) {
