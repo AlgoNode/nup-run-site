@@ -41,7 +41,10 @@ test.skipIf(!url)(
     const owner = algosdk.mnemonicToSecretKey((await Bun.file(env.NUP_LEDGER_OWNER_WORDS as string).text()).trim())
     const a = owner.addr.toString()
     const app = await algod.getApplicationByID(registry).do()
-    const version = registryVersion(app.params.approvalProgram, app.params.clearStateProgram)
+    const version = registryVersion(
+      app.params?.approvalProgram as Uint8Array,
+      app.params?.clearStateProgram as Uint8Array,
+    )
     expect(version).toBe(2)
 
     const sp0 = await algod.getTransactionParams().do()
