@@ -23,6 +23,7 @@ export class LiveHistory {
   private calls: GateCall[] = []
   private timer: ReturnType<typeof setInterval> | null = null
   private busy = false
+  private stopped = false
   state: HistoryState = { source: null, model: null, scanned: [], head: 0, progress: null, error: null }
 
   constructor(
@@ -55,7 +56,7 @@ export class LiveHistory {
       this.set({ error: e instanceof Error ? e.message : String(e) })
       return
     }
-    this.timer = setInterval(() => void this.forward(), intervalMs)
+    if (!this.stopped) this.timer = setInterval(() => void this.forward(), intervalMs)
   }
 
   /** Reads the blocks after the last one scanned, at most STEP per tick. */
@@ -94,6 +95,7 @@ export class LiveHistory {
   }
 
   stop(): void {
+    this.stopped = true
     if (this.timer) clearInterval(this.timer)
     this.timer = null
   }

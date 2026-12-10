@@ -1,6 +1,7 @@
 // Governance, public part: status, who governs, open proposals with their tally, approved releases and history.
 // State and boxes are plain REST reads; history (algosdk, msgpack blocks) loads in its own chunk after the status
 // renders. GovActions (P3) mounts lazily below "Who governs".
+import { hexToBytes } from '@noble/hashes/utils.js'
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { type AppParams, application, hex, short, status } from '../chain'
 import { cfg } from '../config'
@@ -47,6 +48,7 @@ function useGate(): { read: Read | null; boxes: GateBoxes | null; error: string 
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
     let live = true
+    let last = ''
     const load = async () => {
       try {
         const [s, app] = await Promise.all([status(), application(cfg.appId)])
@@ -54,8 +56,12 @@ function useGate(): { read: Read | null; boxes: GateBoxes | null; error: string 
         if (!live) return
         setRead({ round: s['last-round'], params: app.params, program, state: decodeGlobal(app.params) })
         setError(null)
+        // Every box change (approval, removal, hold, booking) also writes global state: re-read boxes only then.
+        const fingerprint = JSON.stringify(app.params['global-state'] ?? [])
+        if (fingerprint === last) return
         const b = await readBoxes(cfg.appId)
         if (live) setBoxes(b)
+        last = fingerprint
       } catch (e) {
         if (live) setError(e instanceof Error ? e.message : String(e))
       }
@@ -149,17 +155,20 @@ function BallotCell(props: {
     )
   return (
     <td className={s.kind === 'stale' ? 'hint' : undefined}>
-      {s.reject ? 'Reject ' : 'Approve: '}
-      <Parts
-        parts={s.reject && s.proposal.target ? [{ target: s.proposal.target }] : s.proposal.parts}
-        labels={labels}
-      />
+      {s.proposal.method === 'approveRelease' && s.proposal.target ? (
+        <>
+          {s.reject ? 'Reject ' : 'Approve '}
+          <TargetLabel target={s.proposal.target} labels={labels} />
+        </>
+      ) : (
+        <>
+          Vote: <Parts parts={s.proposal.parts} labels={labels} />
+        </>
+      )}
       {s.kind === 'stale' && ` · stale (sequence ${s.proposal.sequence})`}
     </td>
   )
 }
-
-const bytes = (h: string) => Uint8Array.from(h.match(/../g) ?? [], (x) => Number.parseInt(x, 16))
 
 export default function Governance() {
   const { read, boxes, error } = useGate()
@@ -194,7 +203,12 @@ export default function Governance() {
     const approved = new Set(out.map((r) => hex(r.target)))
     for (const p of model?.proposals.values() ?? [])
       if (p.method === 'approveRelease' && p.target && p.manifest && p.sequence === sequence && !approved.has(p.target))
-        out.push({ target: bytes(p.target), manifest: bytes(p.manifest), approved: false, label: label(p.target) })
+        out.push({
+          target: hexToBytes(p.target),
+          manifest: hexToBytes(p.manifest),
+          approved: false,
+          label: label(p.target),
+        })
     return out
   }, [boxes, model, labels, sequence])
 

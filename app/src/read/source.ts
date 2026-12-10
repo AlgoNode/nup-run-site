@@ -33,18 +33,16 @@ export interface ChainSource {
 
 const algod = new algosdk.Algodv2('', cfg.algod, '')
 
-/** Runs `f` over `items` with at most `n` in flight, keeping order. */
-async function pool<T, R>(items: T[], n: number, f: (x: T) => Promise<R>, tick?: () => void): Promise<R[]> {
-  const out: R[] = new Array(items.length)
-  let next = 0
-  const worker = async () => {
-    while (next < items.length) {
-      const i = next++
-      out[i] = await f(items[i] as T)
+/** Reads blocks a few at a time so the free endpoints see a handful of requests in flight. */
+async function blocks(rounds: number[], appId: number, tick?: () => void): Promise<GateCall[]> {
+  const out: GateCall[] = []
+  for (let i = 0; i < rounds.length; i += 6) {
+    const batch = await Promise.all(rounds.slice(i, i + 6).map((r) => blockCalls(r, appId)))
+    for (const calls of batch) {
+      out.push(...calls)
       tick?.()
     }
   }
-  await Promise.all(Array.from({ length: Math.min(n, items.length) }, worker))
   return out
 }
 
@@ -100,20 +98,13 @@ export class TimeTravelSource implements ChainSource {
   }
 
   async history(): Promise<GateCall[]> {
-    const calls = await pool(await this.rounds(), 4, (r) => blockCalls(r, this.appId))
-    return calls.flat()
+    return blocks(await this.rounds(), this.appId)
   }
 
   async scan(from: number, to: number, progress?: (done: number, total: number) => void): Promise<GateCall[]> {
     const rounds = Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i)
     let done = 0
-    const calls = await pool(
-      rounds,
-      6,
-      (r) => blockCalls(r, this.appId),
-      () => progress?.(++done, rounds.length),
-    )
-    return calls.flat()
+    return blocks(rounds, this.appId, () => progress?.(++done, rounds.length))
   }
 }
 

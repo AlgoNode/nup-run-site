@@ -215,8 +215,16 @@ function ReleaseRow({ r, props }: { r: ReleaseBox; props: PanelsProps }) {
   const attests = props.history?.model?.attestations.filter((a) => a.target === target) ?? []
   return (
     <tr>
-      <td>{m?.state === 'ok' ? m.version : <span className="hint">{manifestNote(m)}</span>}</td>
-      <td>{m?.state === 'ok' ? m.platforms.join(', ') : <code title={manifest}>{manifest.slice(0, 8)}…</code>}</td>
+      <td>{m?.state === 'ok' ? m.version : <span className="hint">—</span>}</td>
+      <td>
+        {m?.state === 'ok' ? (
+          m.platforms.join(', ')
+        ) : (
+          <span title={manifestNote(m)}>
+            manifest <code title={manifest}>{manifest.slice(0, 8)}…</code>
+          </span>
+        )}
+      </td>
       <td>
         <code title={target}>{target.slice(0, 8)}…</code>
       </td>

@@ -30,18 +30,19 @@ export interface GateState {
   raw: Map<string, Uint8Array | bigint>
 }
 
-const namedKeys: Record<string, { key: string }> = (
-  arc56 as unknown as { state: { keys: { global: Record<string, { key: string }> } } }
-).state.keys.global
+type Arc56State = { state: { keys: { global: Record<string, { key: string }> } } }
+const namedKeys = (arc56 as unknown as Arc56State).state.keys.global
 
 /** Decodes the gate's global state: named keys from the ARC-56, then the per-seat and per-key families. */
-export function decodeGlobal(params: AppParams): GateState {
+/** `arc` is the ARC-56 whose named keys to read (the release's by default; tests pass the next contract's). */
+export function decodeGlobal(params: AppParams, arc?: unknown): GateState {
+  const keys = arc ? (arc as Arc56State).state.keys.global : namedKeys
   const raw = new Map<string, Uint8Array | bigint>()
   for (const { key, value } of params['global-state'] ?? []) {
     raw.set(key, value.type === 2 ? BigInt(value.uint) : b64(value.bytes))
   }
   const named: GateState['named'] = {}
-  for (const [name, { key }] of Object.entries(namedKeys)) {
+  for (const [name, { key }] of Object.entries(keys)) {
     const v = raw.get(key)
     if (v !== undefined) named[name] = v
   }

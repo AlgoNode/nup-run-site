@@ -11,6 +11,7 @@ import { blockCalls, IndexerSource, pickSource, TimeTravelSource } from '../src/
 import { ballotStatus, openProposals, tally } from '../src/read/tally'
 import gate from './fixtures/testnet-gate-781261064.json'
 import snap from './fixtures/testnet-gate-781261064-history.json'
+import { seatKey, syntheticState } from './state'
 
 const realFetch = globalThis.fetch
 const manifests = new Map<string, Uint8Array>()
@@ -169,4 +170,32 @@ test('manifests from the mirror are used only when their bytes hash to the recor
   expect(await readManifest(good, 'aa')).toEqual({ state: 'ok', version: '4.4.1', platforms: ['linux-amd64-deb'] })
   expect(await readManifest(bad, 'aa')).toEqual({ state: 'mismatch' })
   expect(await readManifest('ee'.repeat(32))).toEqual({ state: 'absent' })
+})
+
+test('state: approve and "-" reject ballots, hold pointers and automated attesters', () => {
+  const hash = new Uint8Array(32).fill(0x11)
+  const target = new Uint8Array(32).fill(0xaa)
+  const pointer = new Uint8Array(40)
+  pointer.set(target)
+  new DataView(pointer.buffer).setBigUint64(32, 90_000n)
+  const seat1 = new Uint8Array(32).fill(2)
+  const s = decodeGlobal(
+    syntheticState([
+      { key: seatKey('v', 0), bytes: hash },
+      { key: seatKey('v', 1), bytes: Uint8Array.from([0x2d, ...hash]) },
+      { key: seatKey('u', 0), bytes: new Uint8Array(32).fill(9) },
+      { key: seatKey('u', 3), bytes: new Uint8Array(32).fill(8) },
+      { key: Uint8Array.from([0x68, ...seat1]), bytes: pointer },
+    ]),
+  )
+  expect(s.seats).toHaveLength(3)
+  expect(s.ballots.map(ballot)).toEqual([
+    { kind: 'approve', hash: hex(hash) },
+    { kind: 'reject', hash: hex(hash) },
+    null,
+  ])
+  expect(s.autoAttesters).toHaveLength(2)
+  expect(s.holds.get(s.seats[1] as string)).toEqual({ target, until: 90_000n })
+  // Both ballots stand on the same release: one approval, one reject (ignored at 3 seats).
+  expect(tally(s.ballots.map(ballot), hex(hash))).toMatchObject({ approvals: [0], rejects: [1], needed: 2 })
 })

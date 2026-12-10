@@ -6,10 +6,11 @@ import { expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import algosdk from 'algosdk'
 import { hex } from '../src/chain'
-import type { Ballot } from '../src/contract'
+import { type Ballot, decodeGlobal, num } from '../src/contract'
 import { derive, makeAbi, releaseBallot } from '../src/read/history'
 import type { GateCall } from '../src/read/source'
 import { ballotStatus, openProposals, tally } from '../src/read/tally'
+import { syntheticState } from './state'
 
 const dir = process.env.NUP_DEV_RELEASE
 const arc = dir ? await Bun.file(`${dir}/contract/Updater.arc56.json`).json() : null
@@ -174,4 +175,19 @@ t('roster and automated attester changes list the addresses from the call', () =
   const decision = model.items[0]
   expect(decision?.kind).toBe('decision')
   expect(decision?.parts).toContainEqual({ addr: robot })
+})
+
+t('state of the next contract: seen (last active round per seat) and holdRounds', () => {
+  const seen = new Uint8Array(88)
+  new DataView(seen.buffer).setBigUint64(0, 70_000_000n)
+  new DataView(seen.buffer).setBigUint64(16, 69_000_000n)
+  const s = decodeGlobal(
+    syntheticState([
+      { key: new TextEncoder().encode('seen'), bytes: seen },
+      { key: new TextEncoder().encode('holdRounds'), uint: 30_900 },
+    ]),
+    arc,
+  )
+  expect(s.seen).toEqual([70_000_000n, 0n, 69_000_000n])
+  expect(num(s, 'holdRounds')).toBe(30_900n)
 })
