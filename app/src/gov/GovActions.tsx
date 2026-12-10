@@ -36,12 +36,19 @@ export function GovPanel({ address, ...props }: GovActionsProps & { address: str
     return <p className="hint">Admins and the guardian: connect the seat's wallet to vote, pause or check in.</p>
   if (!anyRole(roles))
     return <p className="hint">The connected address holds no seat, guardian or attester role on this gate.</p>
-  // An automated attester key that is not also a seat or the guardian gets the Attest view only.
+  // An automated attester key that is not also a seat or the guardian attests and, with proposals, proposes.
   if (roles.seat === null && !roles.guardian)
     return (
-      <p className="panel hint">
-        This address is an automated attester. {hasMethod('attestRelease') && <a href="#/attest">Attest a release</a>}
-      </p>
+      <>
+        <p className="panel hint">
+          This address is an automated attester. {hasMethod('attestRelease') && <a href="#/attest">Attest a release</a>}
+        </p>
+        {hasMethod('proposeRelease') && (
+          <Suspense fallback={<p className="hint">Loading the actions…</p>}>
+            <Actions {...props} roles={roles} address={address} />
+          </Suspense>
+        )}
+      </>
     )
   return (
     <Suspense fallback={<p className="hint">Loading the actions…</p>}>

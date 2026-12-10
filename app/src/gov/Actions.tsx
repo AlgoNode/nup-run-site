@@ -1,5 +1,5 @@
-// The action panels for a seat or the guardian: release votes (approve, reject, hold, abstain, withdraw), the other
-// majority matters, check-in and pause. Each choice opens TxFlow with a group built from fresh chain state.
+// The action panels for a seat, the guardian or an automated attester: release votes (approve, reject, hold, abstain,
+// withdraw), the other majority matters, check-in, pause and (gates with proposals, seats and attesters) propose. Each choice opens TxFlow with a group built from fresh chain state.
 // Loaded lazily by GovActions, with algosdk, only for a role holder.
 import algosdk from 'algosdk'
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -7,19 +7,17 @@ import { hex, short } from '../chain'
 import { guardian, hasMethod, num } from '../contract'
 import { method } from '../tx'
 import { TxFlow } from '../ui/TxFlow'
-import { type Action, build, type ReleaseCheck, releaseCheck } from './build'
+import { type Action, type ReleaseCheck, releaseCheck, review } from './build'
 import type { GovActionsProps } from './GovActions'
-import { type Picked, ReleasePicker } from './ReleasePicker'
+import { Propose } from './ProposeForm'
+import { type Picked, ReleasePicker, useProposals } from './ReleasePicker'
 import { parseDigest, type Roles } from './roles'
 
 type Props = GovActionsProps & { roles: Roles; address: string }
 
 /** Runs one action through TxFlow; the build callback changes only when the action does, not on state polls. */
 function Flow({ action, address }: { action: Action; address: string }) {
-  const run = useCallback(async () => {
-    const r = await build(action, address)
-    return { txns: r.txns, summary: r.summary }
-  }, [action, address])
+  const run = useCallback(() => review(action, address), [action, address])
   return <TxFlow build={run} file={action.method} />
 }
 
@@ -34,6 +32,9 @@ export default function Actions({ gate, round, releases, roles, address }: Props
     <section className="panel gov-actions">
       {seat !== null && <ReleaseVote {...{ releases, round, address, seat, gate }} onAction={setAction} />}
       {seat !== null && <OtherMatters releases={releases} paused={paused} onAction={setAction} />}
+      {(seat !== null || roles.auto) && hasMethod('proposeRelease') && (
+        <Propose address={address} automated={seat === null} />
+      )}
       {action && (
         <div className="gov-flow">
           <h3>
@@ -94,6 +95,8 @@ function ReleaseVote({
   onAction,
 }: Pick<Props, 'releases' | 'round' | 'address' | 'gate'> & { seat: number; onAction: (a: Action) => void }) {
   const [picked, setPicked] = useState<Picked | null>(null)
+  // Proposals change rarely: read them again about every minute of rounds.
+  const proposals = useProposals(Math.floor(round / 20))
   // The hold table read for this target and address; kept across round polls so Approve never flickers on.
   const [check, setCheck] = useState<{ key: string; c: ReleaseCheck | null } | null>(null)
   const holds = hasMethod('hold')
@@ -129,7 +132,7 @@ function ReleaseVote({
       <p className="hint">
         Seat {seat} · sequence {String(num(gate, 'sequence') ?? '?')}.
       </p>
-      <ReleasePicker releases={releases} onChange={setPicked} />
+      <ReleasePicker releases={releases} onChange={setPicked} proposals={proposals} />
       <div className="actions">
         <button
           type="button"

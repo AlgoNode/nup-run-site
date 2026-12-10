@@ -112,6 +112,11 @@ export function bookingInput(chain: Chain, node: Node, c: BookingChoice, minFee:
     refuse(
       `this release is on hold by ${c.release.heldBy.map((h) => h.holder).join(', ')} until round ${c.release.heldBy[0]?.until}`,
     )
+  // lib/ledger.sh check_proposal: the node installs only a digest the manifest's proposal lists.
+  if (gate.proposals && !c.release.proposal?.digests.some((d) => equal(d, c.release.target)))
+    refuse(
+      `release proposal mismatch: ${c.release.proposal ? "the manifest's release proposal does not list this digest" : 'the manifest has no release proposal'}, so the node would refuse to install it`,
+    )
   if (!(c.expiry > gate.round && c.expiry <= gate.round + 60_000))
     refuse(`expiry must lie after round ${gate.round} and at most 60,000 rounds ahead`)
   if (!node.scopeOk)

@@ -76,6 +76,7 @@ function Schedule({ chain, node, onChanged }: { chain: Chain; node: Node; onChan
     const rows: Built['summary'] = [
       ['Gate', `${input.gate} · consent ${hex(input.consent).slice(0, 12)}…`],
       ['Delegate B (signs)', <code key="b">{input.delegate}</code>],
+      ...(r.proposal ? ([['Version (on-chain proposal)', r.proposal.version]] as Built['summary']) : []),
       ['Release SHA-256', <code key="t">{hex(r.target)}</code>],
       ['Manifest', <code key="m">{hex(r.manifest)}</code>],
       ['Expiry round', input.expiry.toLocaleString('en')],
@@ -116,7 +117,9 @@ function Schedule({ chain, node, onChanged }: { chain: Chain; node: Node; onChan
             {chain.releases.length === 0 && <option>none approved</option>}
             {chain.releases.map((r, i) => (
               <option key={hex(r.target)} value={i}>
+                {r.proposal ? `${r.proposal.version} · ` : ''}
                 {hex(r.target).slice(0, 8)}…{hex(r.target).slice(-4)} · manifest {hex(r.manifest).slice(0, 8)}…
+                {r.proposal === null ? ' · not proposed' : ''}
                 {r.heldBy.length ? ' · on hold' : ''}
               </option>
             ))}

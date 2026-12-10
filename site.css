@@ -208,3 +208,12 @@ fieldset.field label { display: inline-flex; gap: .35rem; align-items: center; }
 .version > summary { cursor: pointer; padding: .45rem 0; font-weight: 600; overflow-wrap: anywhere; }
 .version > summary .hint { font-weight: 400; }
 .version > .history { margin-top: .5rem; }
+
+.gov-propose { display: grid; gap: .75rem; }
+.gov-propose > .btn { justify-self: start; }
+.gov-propose .digests { margin: 0; padding-left: 1.25rem; overflow-wrap: anywhere; }
+.gov-actions > *, .gov-vote > *, .pick > *, .pick .form-row > * { min-width: 0; }
+.pick select { width: 100%; text-overflow: ellipsis; }
+@media (max-width: 30rem) { .txflow .summary > div { grid-template-columns: 1fr; gap: 0; } }
+.form-row > * { min-width: 0; }
+.form-row select { width: 100%; text-overflow: ellipsis; }

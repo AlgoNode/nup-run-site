@@ -1,8 +1,55 @@
 // Picks a release the page knows (approved or under vote) or takes its daemon and manifest digests typed by hand.
+// On a gate with release proposals it offers only proposed releases: a version, then one of its manifests, then one
+// listed daemon digest; a digest no proposal lists cannot be approved there.
 import { useEffect, useState } from 'react'
 import { hex, short } from '../chain'
+import { hasMethod, type ReleaseProposal } from '../contract'
 import type { KnownRelease } from './GovActions'
+import { approvedOf, fetchManifest, type ManifestProposal, readProposals } from './propose'
 import { parseDigest } from './roles'
+
+/** A release proposal with the platform keys its manifest gives each digest (null when the mirror lacks it). */
+export interface ProposedRelease extends ReleaseProposal {
+  platforms: (string[] | null)[]
+}
+
+// Manifests by digest: their bytes never change, so each is fetched once per page.
+const manifests = new Map<string, Promise<ManifestProposal | null>>()
+const manifestOf = (digest: Uint8Array) => {
+  let p = manifests.get(hex(digest))
+  if (!p) {
+    p = fetchManifest(digest).catch(() => null)
+    manifests.set(hex(digest), p)
+  }
+  return p
+}
+
+/** The gate's release proposals; undefined on a gate without them, null while reading. Re-read when `key` changes. */
+export function useProposals(key?: unknown): ProposedRelease[] | null | undefined {
+  const on = hasMethod('proposeRelease')
+  const [list, setList] = useState<ProposedRelease[] | null>(null)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: key asks for a fresh read
+  useEffect(() => {
+    if (!on) return
+    let live = true
+    readProposals()
+      .then((ps) =>
+        Promise.all(
+          ps.map(async (p) => {
+            const m = await manifestOf(p.manifest)
+            const platforms = p.digests.map((d) => m?.digests.find((x) => hex(x.digest) === hex(d))?.platforms ?? null)
+            return { ...p, platforms }
+          }),
+        ),
+      )
+      .then((ps) => live && setList(ps))
+      .catch(() => live && setList((old) => old ?? []))
+    return () => {
+      live = false
+    }
+  }, [on, key])
+  return on ? list : undefined
+}
 
 export interface Picked {
   target: Uint8Array
@@ -15,6 +62,7 @@ export function ReleasePicker({
   onChange,
   manifest = true,
   approvedOnly = false,
+  proposals,
 }: {
   releases: KnownRelease[]
   initial?: { target: string; manifest: string }
@@ -22,6 +70,26 @@ export function ReleasePicker({
   /** Whether the manifest digest is needed (removeRelease and hold take the daemon digest only). */
   manifest?: boolean
   approvedOnly?: boolean
+  /** From useProposals: given on a gate with proposals, the picker offers proposed releases only. */
+  proposals?: ProposedRelease[] | null
+}) {
+  if (proposals !== undefined)
+    return <ProposalPicker proposals={proposals} releases={releases} initial={initial} onChange={onChange} />
+  return <HandPicker {...{ releases, initial, onChange, manifest, approvedOnly }} />
+}
+
+function HandPicker({
+  releases,
+  initial,
+  onChange,
+  manifest,
+  approvedOnly,
+}: {
+  releases: KnownRelease[]
+  initial?: { target: string; manifest: string }
+  onChange: (p: Picked | null) => void
+  manifest: boolean
+  approvedOnly: boolean
 }) {
   const list = releases.filter((r) => r.approved || !approvedOnly)
   // Options are keyed by their digests, so a refreshed list never moves the selection to another release.
@@ -68,6 +136,106 @@ export function ReleasePicker({
       {chosen && (
         <p className="hint">
           target <code>{short(hex(chosen.target), 8)}</code> · manifest <code>{short(hex(chosen.manifest), 8)}</code>
+        </p>
+      )}
+    </div>
+  )
+}
+
+function ProposalPicker({
+  proposals,
+  releases,
+  initial,
+  onChange,
+}: {
+  proposals: ProposedRelease[] | null
+  releases: KnownRelease[]
+  initial?: { target: string; manifest: string }
+  onChange: (p: Picked | null) => void
+}) {
+  const wanted = (d: string) => parseDigest(d)
+  const it = initial && wanted(initial.target) && wanted(initial.manifest)
+  const [sel, setSel] = useState({
+    version: '',
+    manifest: it ? hex(wanted(initial.manifest) as Uint8Array) : '',
+    target: it ? hex(wanted(initial.target) as Uint8Array) : '',
+  })
+  const list = proposals ?? []
+  const linked = list.find((p) => hex(p.manifest) === sel.manifest)
+  // Each choice falls back to the first entry under the one above it.
+  const versions = [...new Set(list.map((p) => p.version))]
+  const version = versions.includes(sel.version) ? sel.version : (linked?.version ?? versions[0] ?? '')
+  const manifests = list.filter((p) => p.version === version)
+  const chosen = manifests.find((p) => hex(p.manifest) === sel.manifest) ?? manifests[0]
+  const at = chosen
+    ? Math.max(
+        0,
+        chosen.digests.findIndex((d) => hex(d) === sel.target),
+      )
+    : -1
+  const target = chosen?.digests[at]
+  // A linked pair no proposal lists selects nothing until another binary is picked.
+  const unlisted =
+    !!it &&
+    !!sel.target &&
+    !list.some((p) => hex(p.manifest) === sel.manifest && p.digests.some((d) => hex(d) === sel.target))
+  const key = chosen && target && !unlisted ? `${hex(target)}/${hex(chosen.manifest)}` : ''
+  // biome-ignore lint/correctness/useExhaustiveDependencies: key carries the digests
+  useEffect(() => onChange(key && chosen && target ? { target, manifest: chosen.manifest } : null), [key])
+  if (!proposals) return <p className="hint">Reading release proposals…</p>
+  if (!list.length) return <p className="hint">No release is proposed on this gate yet: propose one first.</p>
+  const approved = (p: ProposedRelease) => approvedOf(p, releases).map(hex)
+  const done = chosen ? approved(chosen) : []
+  const label = (p: ProposedRelease, i: number) =>
+    p.platforms[i]?.join(', ') ?? short(hex(p.digests[i] as Uint8Array), 8)
+  return (
+    <div className="pick">
+      <div className="form-row">
+        <label className="field">
+          Version
+          <select value={version} onChange={(e) => setSel({ version: e.target.value, manifest: '', target: '' })}>
+            {versions.map((v) => (
+              <option key={v} value={v}>
+                {v}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          Manifest
+          <select
+            value={chosen ? hex(chosen.manifest) : ''}
+            onChange={(e) => setSel({ version, manifest: e.target.value, target: '' })}
+          >
+            {manifests.map((p) => (
+              <option key={hex(p.manifest)} value={hex(p.manifest)}>
+                {short(hex(p.manifest), 8)} · {p.digests.length} digest{p.digests.length > 1 ? 's' : ''} ·{' '}
+                {approved(p).length} approved
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {chosen && (
+        <label className="field">
+          Binary (algod digest listed in the proposal)
+          <select
+            value={target ? hex(target) : ''}
+            onChange={(e) => setSel({ version, manifest: hex(chosen.manifest), target: e.target.value })}
+          >
+            {chosen.digests.map((d, i) => (
+              <option key={hex(d)} value={hex(d)}>
+                {label(chosen, i)} · {short(hex(d), 6)} · {done.includes(hex(d)) ? 'approved' : 'open'}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {unlisted && <p className="bad">The linked digest pair is in no release proposal: release not proposed.</p>}
+      {chosen && (
+        <p className="hint">
+          One vote approves one binary. Manifest {short(hex(chosen.manifest), 8)}: {done.length} of{' '}
+          {chosen.digests.length} digests approved, {chosen.digests.length - done.length} open.
         </p>
       )}
     </div>
