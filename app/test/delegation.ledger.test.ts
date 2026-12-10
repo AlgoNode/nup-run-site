@@ -198,7 +198,7 @@ test.skipIf(!url || !env.NUP_RELEASE)(
       version: 2 as const,
     }
     const work = (
-      await Bun.$`mktemp -d ${env.NUP_LEDGER_WORK ?? '/home/urtho/dev/tmp/nup-spa-p5'}/interop.XXXXXX`.text()
+      await Bun.$`mktemp -d ${env.NUP_LEDGER_WORK}/interop.XXXXXX`.text()
     ).trim()
     // App → CLI.
     const mine = await prepare(algod, teal, terms)
