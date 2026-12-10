@@ -149,6 +149,8 @@ footer { padding: 1rem 0 1.25rem; }
 .badge-warn { border-color: var(--nu-warn); color: var(--nu-warn); }
 .badge-ok { border-color: var(--nu-success); color: var(--nu-success); }
 .governors .nfd { display: block; }
+.governors .narrow-only { display: none; }
+@media (max-width: 640px) { .governors .wide-only { display: none; } .governors span.narrow-only { display: inline; } .governors div.narrow-only { display: block; } }
 .stale { margin: .5rem 0 0; padding-left: 1.1rem; font-size: var(--text-secondary); }
 .history { list-style: none; margin: 0; padding: 0; font-size: var(--text-secondary); }
 .history li { display: grid; grid-template-columns: 6.5rem 1fr auto; gap: .75rem; padding: .4rem 0; border-bottom: 1px solid var(--nu-hair); overflow-wrap: anywhere; }

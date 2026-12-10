@@ -55,36 +55,45 @@ export function Governors() {
                 <th>Seat</th>
                 <th>Governor</th>
                 <th>Post-quantum</th>
-                <th>Last active</th>
+                <th className="wide-only">Last active</th>
               </tr>
             </thead>
             <tbody>
               {state.governors.map((g) => {
                 const nfd = names.get(g.address)
+                const last = g.seen
+                  ? `round ${g.seen.toLocaleString('en')} · ${duration(Math.max(0, state.round - g.seen))} ago`
+                  : g.signature
+                    ? `round ${g.signature.round.toLocaleString('en')}`
+                    : '—'
                 return (
                   <tr key={g.seat}>
                     <td>{g.seat}</td>
                     <td>
                       {nfd && <strong className="nfd">{nfd}</strong>}
-                      <code title={g.address}>{nfd ? short(g.address, 6) : g.address}</code>
+                      <code title={g.address}>
+                        {nfd ? (
+                          short(g.address, 6)
+                        ) : (
+                          <>
+                            <span className="wide-only">{g.address}</span>
+                            <span className="narrow-only">{short(g.address, 6)}</span>
+                          </>
+                        )}
+                      </code>
                     </td>
                     <td>
                       <span className={tone[pqTone(g.pq)]} title={why(g)}>
                         {pqLabel[g.pq]}
                       </span>
+                      <div className="hint narrow-only">last active {last}</div>
                       {g.authAddr && (
                         <div className="hint">
                           signer <code title={g.authAddr}>{short(g.authAddr, 6)}</code>
                         </div>
                       )}
                     </td>
-                    <td>
-                      {g.seen
-                        ? `round ${g.seen.toLocaleString('en')} · ${duration(Math.max(0, state.round - g.seen))} ago`
-                        : g.signature
-                          ? `round ${g.signature.round.toLocaleString('en')}`
-                          : '—'}
-                    </td>
+                    <td className="wide-only">{last}</td>
                   </tr>
                 )
               })}
