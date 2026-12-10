@@ -1,0 +1,261 @@
+// Acceptance of the governor-votes program on a private dev-mode ledger, driven through the app's own builders and
+// submit. Needs the unreleased contract, so it runs only by itself with:
+//   NUP_DEV_RELEASE=<staged release dir with contract/*.teal> NUP_LEDGER=http://127.0.0.1:4620 \
+//   NUP_LEDGER_DATA=<node data dir> NUP_LEDGER_BANK=<genesis address with funds> bun test test/gov-ledger.test.ts
+// The ledger's API runs without a token (DisableAPIAuth, EnableDeveloperAPI). Keys are generated here, in memory.
+import { beforeAll, describe, expect, mock, test } from 'bun:test'
+import { join } from 'node:path'
+import algosdk from 'algosdk'
+
+const dev = process.env.NUP_DEV_RELEASE
+const ledger = process.env.NUP_LEDGER
+const run = !!(dev && ledger && process.env.NUP_LEDGER_DATA && process.env.NUP_LEDGER_BANK)
+
+type Builders = typeof import('../src/gov/build')
+type Tx = typeof import('../src/tx')
+let b: Builders
+let tx: Tx
+let appId = 0
+const algod = new algosdk.Algodv2('', ledger ?? 'http://127.0.0.1:1')
+const acct = () => algosdk.generateAccount()
+const seats = Array.from({ length: 5 }, acct)
+const attester = acct()
+const bank = acct()
+const addr = (a: algosdk.Account) => a.addr.toString()
+const keyOf = new Map([...seats, attester, bank].map((a) => [addr(a), a.sk]))
+const digest = (n: number) => new Uint8Array(32).fill(n)
+const [t1, m1, t2, m2] = [digest(1), digest(2), digest(3), digest(4)]
+
+async function send(txns: algosdk.Transaction[]): Promise<number> {
+  const signed = txns.map((t) => {
+    const sk = keyOf.get(t.sender.toString())
+    if (!sk) throw new Error('no test key')
+    return algosdk.signTransaction(t, sk).blob
+  })
+  return (await tx.submit(signed)).round
+}
+async function compile(path: string): Promise<Uint8Array> {
+  const r = await algod.compile(await Bun.file(path).text()).do()
+  return new Uint8Array(Buffer.from(r.result, 'base64'))
+}
+async function global(key: Uint8Array): Promise<Uint8Array | null> {
+  const app = await algod.getApplicationByID(appId).do()
+  const kv = app.params?.globalState?.find((s) => Buffer.from(s.key).equals(Buffer.from(key)))
+  return kv ? kv.value.bytes : null
+}
+const vKey = (i: number) => tx.concat([tx.utf8('v'), tx.itob(i)])
+/** Builds through the app, checks the review, simulates and submits; returns the build and the confirmed events. */
+async function act(who: algosdk.Account, a: Parameters<Builders['build']>[0]) {
+  const review = await b.build(a, addr(who))
+  const sim = await tx.simulate(review.txns)
+  if (!sim.ok) return { review, sim, round: 0 }
+  return { review, sim, round: await send(review.txns) }
+}
+const row = (r: { summary: [string, string][] }, k: string) => r.summary.find(([x]) => x === k)?.[1] ?? ''
+
+describe.skipIf(!run)('governor-votes on a private ledger', () => {
+  beforeAll(async () => {
+    const arc56 = await Bun.file(join(dev as string, 'contract', 'Updater.arc56.json')).json()
+    const pins = await Bun.file(join(dev as string, 'lib', 'contract-pins.json')).json()
+    const errors = { approval: { sourceInfo: arc56.sourceInfo.approval.sourceInfo } }
+    mock.module('../src/generated/Updater.arc56.json', () => ({ default: { ...arc56, sourceInfo: errors } }))
+    mock.module('../src/generated/contract-pins.json', () => ({ default: pins }))
+    // Fund a generated bank from the genesis account through goal, then everything else in process.
+    const p = Bun.spawnSync([
+      `${process.env.HOME}/go/bin/goal`,
+      'clerk',
+      'send',
+      '-d',
+      process.env.NUP_LEDGER_DATA as string,
+      '-f',
+      process.env.NUP_LEDGER_BANK as string,
+      '-t',
+      addr(bank),
+      '-a',
+      '1000000000',
+    ])
+    if (p.exitCode !== 0) throw new Error(`goal clerk send failed: ${p.stderr}`)
+    let sp = await algod.getTransactionParams().do()
+    const pay = (to: string, amount: number) =>
+      algosdk.makePaymentTxnWithSuggestedParamsFromObject({
+        sender: addr(bank),
+        receiver: to,
+        amount,
+        suggestedParams: sp,
+      })
+    const signBank = (t: algosdk.Transaction) => algosdk.signTransaction(t, bank.sk).blob
+    const confirm = async (t: algosdk.Transaction) => {
+      await algod.sendRawTransaction(signBank(t)).do()
+      return algosdk.waitForConfirmation(algod, t.txID(), 8)
+    }
+    for (const a of [...seats, attester]) await confirm(pay(addr(a), 5_000_000))
+    const empty = { numUint: 0, numByteSlice: 0 }
+    const reg = await confirm(
+      algosdk.makeApplicationCreateTxnFromObject({
+        sender: addr(bank),
+        suggestedParams: sp,
+        onComplete: algosdk.OnApplicationComplete.NoOpOC,
+        approvalProgram: await compile(join(dev as string, 'contract/delegation/approval.teal')),
+        clearProgram: await compile(join(dev as string, 'contract/delegation/clear.teal')),
+        numGlobalInts: 0,
+        numGlobalByteSlices: 0,
+        numLocalInts: 0,
+        numLocalByteSlices: 0,
+      }),
+    )
+    const registry = Number(reg.applicationIndex)
+    await confirm(pay(algosdk.getApplicationAddress(registry).toString(), 100_000))
+    const create = new algosdk.ABIMethod(arc56.methods.find((m: { name: string }) => m.name === 'create'))
+    const approval = await compile(join(dev as string, 'contract/approval.teal'))
+    const hash = Buffer.from(await crypto.subtle.digest('SHA-256', approval as BufferSource)).toString('hex')
+    expect(hash).toBe(pins['approval-program'])
+    sp = await algod.getTransactionParams().do()
+    const types = create.args.map((x) => x.type as algosdk.ABIType)
+    const gate = await confirm(
+      algosdk.makeApplicationCreateTxnFromObject({
+        sender: addr(bank),
+        suggestedParams: { ...sp, flatFee: true, fee: 20_000n },
+        onComplete: algosdk.OnApplicationComplete.NoOpOC,
+        approvalProgram: approval,
+        clearProgram: await compile(join(dev as string, 'contract/clear.teal')),
+        numGlobalInts: 11,
+        numGlobalByteSlices: 41,
+        numLocalInts: 0,
+        numLocalByteSlices: 0,
+        extraPages: 2,
+        foreignApps: [registry],
+        appArgs: [
+          create.getSelector(),
+          ...[seats.map(addr), addr(seats[0] as algosdk.Account), 0, registry].map((v, i) =>
+            (types[i] as algosdk.ABIType).encode(v),
+          ),
+        ],
+      }),
+    )
+    appId = Number(gate.applicationIndex)
+    await confirm(pay(algosdk.getApplicationAddress(appId).toString(), 2_000_000))
+    const g = globalThis as Record<string, unknown>
+    g.__NUP__ = { ...(g.__NUP__ as object), appId: String(appId), algod: ledger, network: 'private' }
+    b = await import('../src/gov/build')
+    tx = await import('../src/tx')
+    void empty
+  }, 60_000)
+
+  test('the gate runs the staged program and the app drives it', async () => {
+    const { detectProgram } = await import('../src/contract')
+    const { application } = await import('../src/chain')
+    expect((await detectProgram((await application(appId)).params)).kind).toBe('current')
+    expect(tx.method('hold')).not.toBeNull()
+  })
+
+  test('a majority names the automated attester', async () => {
+    for (const [i, s] of seats.slice(0, 3).entries()) {
+      const r = await act(s, { method: 'setAutoAttesters', args: [[addr(attester)]] })
+      expect(r.sim.failure).toBeUndefined()
+      expect(row(r.review, 'Tally after this vote')).toContain(`${i + 1} approve · needs 3 of 5`)
+    }
+    expect(algosdk.encodeAddress((await global(tx.concat([tx.utf8('u'), tx.itob(0)]))) as Uint8Array)).toBe(
+      addr(attester),
+    )
+  })
+
+  test('one reject raises the threshold from 3 to 4 approvals', async () => {
+    const [s0, s1, s2, s3, s4] = seats as [
+      algosdk.Account,
+      algosdk.Account,
+      algosdk.Account,
+      algosdk.Account,
+      algosdk.Account,
+    ]
+    const seq = (await b.readLive()).sequence
+    await act(s0, { method: 'approveRelease', args: [t1, m1] })
+    await act(s1, { method: 'approveRelease', args: [t1, m1] })
+    const rej = await act(s4, { method: 'reject', args: [t1, m1] })
+    // CLI parity (tests/governance.sh method_refs): reject references H<target>; its slot is "-" ‖ release ballot.
+    expect(rej.review.txns[0]?.applicationCall?.boxes.map((x) => Buffer.from(x.name).toString('hex'))).toEqual([
+      Buffer.from(b.box('H', t1)).toString('hex'),
+    ])
+    const ballot = b.releaseBallot(seq, t1, m1)
+    expect(await global(vKey(4))).toEqual(tx.concat([tx.utf8('-'), ballot]))
+    expect(await global(vKey(0))).toEqual(ballot)
+    const third = await act(s2, { method: 'approveRelease', args: [t1, m1] })
+    expect(row(third.review, 'Tally after this vote')).toBe('3 approve · 1 reject · needs 4 of 5')
+    expect((await b.readLive()).sequence).toBe(seq)
+    const fourth = await act(s3, { method: 'approveRelease', args: [t1, m1] })
+    expect(row(fourth.review, 'Tally after this vote')).toContain('this vote decides')
+    expect(fourth.sim.events.map((e) => e.name)).toContain('ReleaseApproved')
+    expect((await b.readLive()).sequence).toBe(seq + 1n)
+  })
+
+  test('a hold refuses others, the holder’s approve ends it, abstain keeps an approve', async () => {
+    const [s0, s1, s2, s3] = seats as algosdk.Account[] as [
+      algosdk.Account,
+      algosdk.Account,
+      algosdk.Account,
+      algosdk.Account,
+    ]
+    const hold = await act(s1, { method: 'hold', args: [t2], release: { target: t2, manifest: m2 } })
+    expect(hold.sim.failure).toBeUndefined()
+    expect(hold.review.txns[0]?.payment?.amount).toBe(31_700n)
+    expect(hold.review.txns[1]?.applicationCall?.boxes.map((x) => Buffer.from(x.name).toString('hex'))).toEqual([
+      Buffer.from(b.box('H', t2)).toString('hex'),
+    ])
+    const blocked = await act(s0, { method: 'approveRelease', args: [t2, m2] })
+    expect(blocked.review.refusal).toContain('release on hold')
+    expect(blocked.sim.failure).toContain('release on hold')
+    const own = await act(s1, { method: 'approveRelease', args: [t2, m2] })
+    expect(row(own.review, 'Ends your hold')).toContain('counts at once')
+    expect(own.sim.events.map((e) => e.name)).toEqual(['HoldEnded', 'Vote'])
+    const ok = await act(s0, { method: 'approveRelease', args: [t2, m2] })
+    expect(ok.review.refusal).toBeUndefined()
+    expect(ok.sim.failure).toBeUndefined()
+    const before = await global(vKey(0))
+    const abstain = await act(s0, { method: 'abstain', args: [], release: { target: t2, manifest: m2 } })
+    expect(abstain.sim.events.map((e) => e.name)).toEqual(['Abstained'])
+    expect(await global(vKey(0))).toEqual(before as Uint8Array)
+    expect(row(abstain.review, 'Tally after this vote')).toBe('2 approve · needs 3 of 5')
+    // A later hold on the same digest pays one entry; the holder's withdraw references and ends it.
+    const second = await act(s2, { method: 'hold', args: [t2] })
+    expect(second.review.txns[0]?.payment?.amount).toBe(16_000n)
+    expect(second.sim.failure).toBeUndefined()
+    expect((await act(s3, { method: 'approveRelease', args: [t2, m2] })).sim.failure).toContain('release on hold')
+    const again = await act(s1, { method: 'hold', args: [t2] })
+    expect(again.review.refusal).toContain('hold already used')
+    expect(again.sim.failure).toContain('hold already used')
+    const withdraw = await act(s2, { method: 'withdrawVote', args: [] })
+    expect(withdraw.review.txns[0]?.applicationCall?.boxes.map((x) => Buffer.from(x.name).toString('hex'))).toEqual([
+      Buffer.from(b.box('H', t2)).toString('hex'),
+    ])
+    expect(withdraw.sim.events.map((e) => e.name)).toEqual(['HoldEnded', 'VoteWithdrawn'])
+  })
+
+  test('check in moves seen', async () => {
+    const s4 = seats[4] as algosdk.Account
+    const r = await act(s4, { method: 'checkIn', args: [] })
+    expect(r.sim.events.map((e) => e.name)).toEqual(['CheckedIn'])
+    const seen = (await b.readLive()).state.seen
+    expect(seen?.[4]).toBe(BigInt(r.round))
+  })
+
+  test('an automated attester can attest and every other call is refused', async () => {
+    const report = digest(9)
+    const r = await act(attester, { method: 'attestRelease', args: [t1, m1, 1, report] })
+    expect(r.sim.failure).toBeUndefined()
+    const e = r.sim.events[0]
+    expect(e?.name).toBe('Attested')
+    expect(e?.args.field2).toBe(1n) // automated (ARC-56 names event fields field1..6)
+    for (const a of [
+      { method: 'checkIn', args: [] },
+      { method: 'abstain', args: [] },
+      { method: 'pause', args: [] },
+      { method: 'withdrawVote', args: [] },
+      { method: 'hold', args: [t1] },
+      { method: 'approveRelease', args: [t1, m1] },
+      { method: 'reject', args: [t1, m1] },
+      { method: 'setHoldRounds', args: [1300n] },
+    ])
+      expect((await act(attester, a)).sim.failure).toContain('not a current admin')
+    const { rolesOf } = await import('../src/gov/roles')
+    expect(rolesOf((await b.readLive()).state, addr(attester))).toEqual({ seat: null, guardian: false, auto: true })
+  })
+})

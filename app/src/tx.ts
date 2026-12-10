@@ -3,13 +3,14 @@
 // submit. Encoding, msgpack and ABI work come from algosdk; this module only wires them to the gate.
 // It is loaded lazily with the action views, so the read-only governance view stays without algosdk.
 
+import { sha512_256 } from '@noble/hashes/sha2.js'
 import { decodeMulti } from 'algorand-msgpack'
 import algosdk from 'algosdk'
 import { cfg } from './config'
 import arc56 from './generated/Updater.arc56.json'
 import { getSession } from './session'
 
-export const algod = new algosdk.Algodv2('', cfg.algod, '')
+export const algod = new algosdk.Algodv2('', cfg.algod) // the port stays the URL's
 export const appAddress = (): string => algosdk.getApplicationAddress(cfg.appId).toString()
 
 type MethodJson = ConstructorParameters<typeof algosdk.ABIMethod>[0]
@@ -47,7 +48,10 @@ export function call(spec: CallSpec, sp: algosdk.SuggestedParams): algosdk.Trans
   if (!m) throw new Error(`this gate's program has no ${spec.method}`)
   if (m.args.length !== spec.args.length) throw new Error(`${spec.method}: expected ${m.args.length} arguments`)
   const appId = spec.appId ?? cfg.appId
-  const appArgs = [m.getSelector(), ...m.args.map((a, i) => (a.type as algosdk.ABIType).encode(spec.args[i] as algosdk.ABIValue))]
+  const appArgs = [
+    m.getSelector(),
+    ...m.args.map((a, i) => (a.type as algosdk.ABIType).encode(spec.args[i] as algosdk.ABIValue)),
+  ]
   return algosdk.makeApplicationCallTxnFromObject({
     sender: spec.sender,
     appIndex: appId,
@@ -109,7 +113,21 @@ export async function simulate(txns: algosdk.Transaction[]): Promise<Simulation>
   if (!g) throw new Error('simulate returned no group')
   const events: DecodedEvent[] = []
   for (const r of g.txnResults) collectLogs(r.txnResult, events)
-  return { ok: !g.failureMessage, failure: g.failureMessage, failedAt: g.failedAt?.map(Number), events }
+  return { ok: !g.failureMessage, failure: explain(g.failureMessage), failedAt: g.failedAt?.map(Number), events }
+}
+
+// The release ARC-56 keeps the approval program's assert messages by pc; algod reports only the pc.
+const errors = new Map<number, string>()
+for (const s of (
+  arc56 as unknown as { sourceInfo?: { approval?: { sourceInfo: { pc: number[]; errorMessage?: string }[] } } }
+).sourceInfo?.approval?.sourceInfo ?? [])
+  for (const pc of s.pc) if (s.errorMessage) errors.set(pc, s.errorMessage)
+
+/** Puts the contract's own message before an algod failure on the gate: "not a current admin: … pc=2552 …". */
+export function explain(failure: string | undefined): string | undefined {
+  const m = failure?.match(/app=(\d+), pc=(\d+)/)
+  const text = m && Number(m[1]) === cfg.appId ? errors.get(Number(m[2])) : undefined
+  return text ? `${text}: ${failure}` : failure
 }
 
 function collectLogs(r: algosdk.modelsv2.PendingTransactionResponse, out: DecodedEvent[]): void {
@@ -133,7 +151,8 @@ export interface DecodedEvent {
 const events = ((arc56 as unknown as { events?: EventJson[] }).events ?? []).map((e) => {
   const tuple = algosdk.ABIType.from(`(${e.args.map((a) => a.type).join(',')})`) as algosdk.ABITupleType
   const sig = `${e.name}(${e.args.map((a) => a.type).join(',')})`
-  const selector = algosdk.ABIMethod.fromSignature(`${sig}void`).getSelector()
+  // The ARC-28 signature has no return type, unlike a method selector.
+  const selector = sha512_256(new TextEncoder().encode(sig)).slice(0, 4)
   return { ...e, tuple, selector }
 })
 
@@ -142,7 +161,10 @@ export function decodeEvent(log: Uint8Array): DecodedEvent | null {
   const e = events.find((x) => x.selector.every((b, i) => log[i] === b))
   if (!e) return null
   const values = e.tuple.decode(log.slice(4)) as algosdk.ABIValue[]
-  return { name: e.name, args: Object.fromEntries(e.args.map((a, i) => [a.name ?? `arg${i}`, values[i] as algosdk.ABIValue])) }
+  return {
+    name: e.name,
+    args: Object.fromEntries(e.args.map((a, i) => [a.name ?? `arg${i}`, values[i] as algosdk.ABIValue])),
+  }
 }
 
 /** goal's unsigned file: each transaction as a msgpack SignedTxn without a signature, concatenated. */

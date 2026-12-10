@@ -139,3 +139,14 @@ footer { padding: 1rem 0 1.25rem; }
 .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .field { display: grid; gap: 0.25rem; }
 .field input, .field select, .field textarea { font: inherit; padding: 0.4rem 0.5rem; border-radius: 6px; border: 1px solid var(--nu-border); background: var(--nu-card); color: var(--nu-fg); }
+
+/* Governance actions and the Attest view (lane P3). */
+.gov-actions, .gov-vote, .gov-matters, .pick { display: grid; gap: .75rem; }
+.gov-actions { margin-top: 1rem; }
+.gov-actions h2 { margin: .5rem 0 0; font-size: var(--text-title); }
+.gov-flow { display: grid; gap: .5rem; padding: .75rem; border: 1px solid var(--nu-border); border-radius: 10px; }
+.gov-flow h3 { display: flex; justify-content: space-between; align-items: center; gap: .5rem; margin: 0; font-size: var(--text-body); font-family: var(--font-mono); }
+.btn-danger { border-color: var(--nu-danger); color: var(--nu-danger); }
+.link { font: inherit; background: none; border: 0; padding: 0; color: var(--nu-accent); text-decoration: underline; cursor: pointer; }
+fieldset.field { border: 0; margin: 0; padding: 0; }
+fieldset.field label { display: inline-flex; gap: .35rem; align-items: center; }

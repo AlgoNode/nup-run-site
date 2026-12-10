@@ -1,6 +1,10 @@
-// Governance actions for admins, the guardian and automated attesters (P3 fills this in).
-// Governance.tsx mounts it lazily below "Who governs"; it renders nothing until a wallet holding a role connects.
+// Governance actions for admins, the guardian and automated attesters.
+// Governance.tsx mounts it lazily below "Who governs". It checks the connected address against the gate state (no
+// algosdk) and loads the action panels only for a role holder; anyone else gets a one-line hint.
+import { lazy, Suspense } from 'react'
 import type { GateState, Program } from '../contract'
+import { useSession } from '../session'
+import { anyRole, hasMethod, rolesOf } from './roles'
 
 /** A release the governance view knows about: approved (a `t` box) or under vote (from history). */
 export interface KnownRelease {
@@ -18,6 +22,26 @@ export interface GovActionsProps {
   releases: KnownRelease[]
 }
 
-export default function GovActions(_: GovActionsProps) {
-  return null
+const Actions = lazy(() => import('./Actions'))
+
+export default function GovActions(props: GovActionsProps) {
+  const { address } = useSession()
+  const roles = rolesOf(props.gate, address)
+  if (props.program.kind !== 'current') return null
+  if (!address)
+    return <p className="hint">Admins and the guardian: connect the seat's wallet to vote, pause or check in.</p>
+  if (!anyRole(roles))
+    return <p className="hint">The connected address holds no seat, guardian or attester role on this gate.</p>
+  // An automated attester key that is not also a seat or the guardian gets the Attest view only.
+  if (roles.seat === null && !roles.guardian)
+    return (
+      <p className="panel hint">
+        This address is an automated attester. {hasMethod('attestRelease') && <a href="#/attest">Attest a release</a>}
+      </p>
+    )
+  return (
+    <Suspense fallback={<p className="hint">Loading the actions…</p>}>
+      <Actions {...props} roles={roles} address={address} />
+    </Suspense>
+  )
 }
