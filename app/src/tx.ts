@@ -123,7 +123,19 @@ export async function simulate(txns: algosdk.Transaction[]): Promise<Simulation>
   if (!g) throw new Error('simulate returned no group')
   const events: DecodedEvent[] = []
   for (const r of g.txnResults) collectLogs(r.txnResult, events)
-  return { ok: !g.failureMessage, failure: g.failureMessage, failedAt: g.failedAt?.map(Number), events }
+  return { ok: !g.failureMessage, failure: explain(g.failureMessage), failedAt: g.failedAt?.map(Number), events }
+}
+
+// The gate's assertion messages by pc (from the release ARC-56): algod names only the pc of a failed assert.
+const errors = new Map<number, string>()
+for (const e of (arc56 as unknown as { errors?: { pc: number[]; errorMessage: string }[] }).errors ?? [])
+  for (const pc of e.pc) errors.set(pc, e.errorMessage)
+
+/** Appends the gate's own message to an algod failure on the gate, e.g. "… pc=2762 … (unknown release)". */
+export function explain(failure: string | undefined): string | undefined {
+  const m = failure?.match(/app=(\d+), pc=(\d+)/)
+  const why = m && Number(m[1]) === cfg.appId ? errors.get(Number(m[2])) : undefined
+  return why ? `${why} (${failure})` : failure
 }
 
 function collectLogs(r: algosdk.modelsv2.PendingTransactionResponse, out: DecodedEvent[]): void {

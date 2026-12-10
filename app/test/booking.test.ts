@@ -140,7 +140,7 @@ test('cancel: B with grants, a member alone with empty grants, Réti owner with 
   )
   expect(() => cancelInput(chain, reti, 'SOMEONE-ELSE', 1000)).toThrow()
   expect(owner.fee).toBe(2000n)
-  const byDelegate = cancelGroup(cancelInput(chain, reti, '' + reti.permit?.delegate, 1000), f.sp)[0]
+  const byDelegate = cancelGroup(cancelInput(chain, reti, `${reti.permit?.delegate}`, 1000), f.sp)[0]
   expect(byDelegate?.fee).toBe(4000n)
 })
 
@@ -150,3 +150,46 @@ test('ARC-28 event selectors hash the bare signature (GateOpened = 0x157fb99b, a
   log.set([0x15, 0x7f, 0xb9, 0x9b])
   expect(decodeEvent(log)?.name).toBe('GateOpened')
 })
+
+// Live, read-only (NUP_LIVE=1): testnet gate 781261064 with registry 781261050. Its two grants are found and their
+// scope verified; B's cancel simulates (GateCancelled); a booking simulates up to the gate's release check, since
+// the testnet gate has no approved release yet. Nothing is submitted.
+test.skipIf(process.env.NUP_LIVE !== '1')(
+  'testnet: find the registry grants, simulate B cancel and a booking',
+  async () => {
+    const { liveSource } = await import('../src/validator/source')
+    const tx = await import('../src/tx')
+    const src = liveSource()
+    const chain = await readChain(src, 781261064)
+    expect(chain.gate.registryPinned).toBe('current')
+    const owner = chain.grants[0]?.owner as string
+    const nodes = await findNodes(src, chain, owner)
+    expect(nodes.length).toBeGreaterThan(0)
+    const node = nodes[0]
+    if (!node?.delegate) throw new Error('no testnet node')
+    expect(node.scopeOk).toBe(true)
+    const sp = await tx.suggested()
+    const booked = { ...node, permit: { grants: node.grants.map((g) => g?.id), delegate: node.delegate } as never }
+    const cancel = await tx.simulate(cancelGroup(cancelInput(chain, booked, node.delegate, Number(sp.minFee)), sp))
+    expect(cancel.ok).toBe(true)
+    expect(cancel.events.map((e) => e.name)).toEqual(['GateCancelled'])
+    const fake = {
+      target: new Uint8Array(32).fill(7),
+      approvalId: new Uint8Array(32),
+      manifest: new Uint8Array(32),
+      heldBy: [],
+    }
+    expect(() =>
+      bookingInput(chain, node, { release: fake, expiry: chain.gate.round + 100, requested: 0n }, 1000),
+    ).toThrow('not approved')
+    const input = bookingInput(
+      { ...chain, releases: [fake] },
+      node,
+      { release: fake, expiry: chain.gate.round + 100, requested: 0n },
+      Number(sp.minFee),
+    )
+    const book = await tx.simulate(bookingGroup(input, sp))
+    expect(book.failure).toStartWith('unknown release')
+  },
+  60_000,
+)

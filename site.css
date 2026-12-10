@@ -139,3 +139,18 @@ footer { padding: 1rem 0 1.25rem; }
 .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .field { display: grid; gap: 0.25rem; }
 .field input, .field select, .field textarea { font: inherit; padding: 0.4rem 0.5rem; border-radius: 6px; border: 1px solid var(--nu-border); background: var(--nu-card); color: var(--nu-fg); }
+
+/* Validator (P4): find form, two columns with the delegation aside, release/expiry row, hour picker. */
+.find { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
+.find .field { flex: 1 1 20rem; }
+.validator-grid .panel, .validator-grid .actions span { min-width: 0; overflow-wrap: anywhere; }
+.validator-grid .field select { min-width: 0; max-width: 100%; }
+.validator-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 22rem); gap: 1.5rem; align-items: start; }
+.form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: .75rem; margin-bottom: .75rem; }
+.hours { display: grid; grid-template-columns: repeat(auto-fill, minmax(4.25rem, 1fr)); gap: .35rem; }
+.hours button { display: flex; flex-direction: column; align-items: center; gap: .2rem; padding: .35rem .25rem; border: 1px solid var(--nu-border); border-radius: 6px; background: var(--nu-panel); color: var(--nu-fg); font: inherit; font-size: var(--text-label); cursor: pointer; }
+.hours button[aria-pressed="true"] { border-color: var(--nu-accent); background: var(--nu-elevated); }
+.hours button:disabled { opacity: .45; cursor: not-allowed; }
+.hours progress { width: 100%; height: .3rem; accent-color: var(--nu-accent); }
+.check { display: flex; gap: .5rem; align-items: flex-start; margin: .75rem 0; color: var(--nu-muted); font-size: var(--text-secondary); }
+@media (max-width: 56rem) { .validator-grid { grid-template-columns: minmax(0, 1fr); } }
