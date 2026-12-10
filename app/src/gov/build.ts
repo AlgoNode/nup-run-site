@@ -7,6 +7,7 @@ import { application, address as encodeAddress, short, status, u64 } from '../ch
 import { cfg } from '../config'
 import { decodeGlobal, type GateState, num } from '../contract'
 import { algod, appAddress, call, concat, group, itob, method, payment, suggested, utf8 } from '../tx'
+import type { KnownRelease } from './GovActions'
 import { hasMethod, toHex } from './roles'
 
 export interface Live {
@@ -52,6 +53,18 @@ export async function holdTable(target: Uint8Array): Promise<HoldEntry[] | null>
 // hold(): a new table pays for its name and first entry, a later hold for one more 40-byte entry.
 export const holdDeposit = (tableExists: boolean): number => (tableExists ? 400 * 40 : 2500 + 400 * (33 + 40))
 const holdTableMax = 1280 / 40
+
+/** Approved releases from the gate's t<target> boxes (value: approval txid ‖ manifest digest). */
+export async function approvedReleases(): Promise<KnownRelease[]> {
+  const { boxes } = await algod.getApplicationBoxes(cfg.appId).do()
+  const names = boxes.map((b) => b.name).filter((n) => n.length === 33 && n[0] === 0x74)
+  return Promise.all(
+    names.map(async (n) => {
+      const { value } = await algod.getApplicationBoxByName(cfg.appId, n).do()
+      return { target: n.slice(1), manifest: value.slice(32, 64), approved: true }
+    }),
+  )
+}
 
 export interface ReleaseCheck {
   /** Running holds by other addresses: approval is refused while any exists. */
@@ -239,7 +252,8 @@ export async function build(a: Action, sender: string): Promise<Review> {
   if (b) {
     const t = tally(slots, b, rejects)
     rows.push(['Ballot', `${short(toHex(b), 6)} at sequence ${live.sequence}`])
-    rows.push(['Tally after this vote', tallyText(t)])
+    // Only a vote that writes this ballot can execute the decision.
+    rows.push(['Tally after this vote', tallyText({ ...t, passes: t.passes && mine === b })])
     if (rejects && t.seats < 5) rows.push(['Rejects', 'with 3 seats a reject only takes back that seat’s approval'])
   } else if (seat >= 0 && mine === null && state.ballots[seat])
     rows.push(['Ballot', 'your vote at this sequence is cleared'])

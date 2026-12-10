@@ -150,3 +150,4 @@ footer { padding: 1rem 0 1.25rem; }
 .link { font: inherit; background: none; border: 0; padding: 0; color: var(--nu-accent); text-decoration: underline; cursor: pointer; }
 fieldset.field { border: 0; margin: 0; padding: 0; }
 fieldset.field label { display: inline-flex; gap: .35rem; align-items: center; }
+.gov-matters > .btn { justify-self: start; }

@@ -2,7 +2,12 @@
 // submit. Needs the unreleased contract, so it runs only by itself with:
 //   NUP_DEV_RELEASE=<staged release dir with contract/*.teal> NUP_LEDGER=http://127.0.0.1:4620 \
 //   NUP_LEDGER_DATA=<node data dir> NUP_LEDGER_BANK=<genesis address with funds> bun test test/gov-ledger.test.ts
-// The ledger's API runs without a token (DisableAPIAuth, EnableDeveloperAPI). Keys are generated here, in memory.
+// The ledger's API runs without a token. Start one (algod 5.x, ~/go/bin) with a funded genesis wallet "Bank":
+//   goal network create --devMode -r $NET -n p3gov -t template.json   # {"Genesis":{"Wallets":[{"Name":"Bank",...}]},...}
+//   algocfg set -d $NET/Node -p EndpointAddress -v 127.0.0.1:4620
+//   algocfg set -d $NET/Node -p DisableAPIAuth -v true; algocfg set -d $NET/Node -p EnableDeveloperAPI -v true
+//   goal network start -r $NET        # NUP_LEDGER_DATA=$NET/Node, NUP_LEDGER_BANK=the Bank address from genesis.json
+// Seat, attester and bank keys are generated here and live in memory only.
 import { beforeAll, describe, expect, mock, test } from 'bun:test'
 import { join } from 'node:path'
 import algosdk from 'algosdk'
@@ -168,7 +173,13 @@ describe.skipIf(!run)('governor-votes on a private ledger', () => {
       algosdk.Account,
     ]
     const seq = (await b.readLive()).sequence
-    await act(s0, { method: 'approveRelease', args: [t1, m1] })
+    const first = await act(s0, { method: 'approveRelease', args: [t1, m1] })
+    // CLI parity: approveRelease references t<target> then H<target>, with 20 minimum fees.
+    expect(first.review.txns[0]?.applicationCall?.boxes.map((x) => Buffer.from(x.name).toString('hex'))).toEqual([
+      Buffer.from(b.box('t', t1)).toString('hex'),
+      Buffer.from(b.box('H', t1)).toString('hex'),
+    ])
+    expect(first.review.txns[0]?.fee).toBe(20_000n)
     await act(s1, { method: 'approveRelease', args: [t1, m1] })
     const rej = await act(s4, { method: 'reject', args: [t1, m1] })
     // CLI parity (tests/governance.sh method_refs): reject references H<target>; its slot is "-" ‖ release ballot.
@@ -222,11 +233,24 @@ describe.skipIf(!run)('governor-votes on a private ledger', () => {
     const again = await act(s1, { method: 'hold', args: [t2] })
     expect(again.review.refusal).toContain('hold already used')
     expect(again.sim.failure).toContain('hold already used')
-    const withdraw = await act(s2, { method: 'withdrawVote', args: [] })
-    expect(withdraw.review.txns[0]?.applicationCall?.boxes.map((x) => Buffer.from(x.name).toString('hex'))).toEqual([
+    // A vote about another release ends the running hold: the call references both hold tables.
+    const reject = await act(s2, { method: 'reject', args: [t1, m1] })
+    expect(reject.review.txns[0]?.applicationCall?.boxes.map((x) => Buffer.from(x.name).toString('hex'))).toEqual([
+      Buffer.from(b.box('H', t1)).toString('hex'),
       Buffer.from(b.box('H', t2)).toString('hex'),
     ])
+    expect(row(reject.review, 'Ends your hold')).toContain('ends the hold you placed')
+    expect(reject.sim.events.map((e) => e.name)).toEqual(['HoldEnded', 'Rejected'])
+    // Withdraw with a running hold references its table only.
+    const s3hold = await act(s3, { method: 'hold', args: [t1] })
+    expect(s3hold.review.txns[0]?.payment?.amount).toBe(31_700n)
+    const withdraw = await act(s3, { method: 'withdrawVote', args: [] })
+    expect(withdraw.review.txns[0]?.applicationCall?.boxes.map((x) => Buffer.from(x.name).toString('hex'))).toEqual([
+      Buffer.from(b.box('H', t1)).toString('hex'),
+    ])
+    expect(withdraw.review.txns[0]?.fee).toBe(20_000n)
     expect(withdraw.sim.events.map((e) => e.name)).toEqual(['HoldEnded', 'VoteWithdrawn'])
+    expect((await b.approvedReleases()).map((r) => [r.target, r.manifest])).toEqual([[t1, m1]])
   })
 
   test('check in moves seen', async () => {
@@ -235,6 +259,24 @@ describe.skipIf(!run)('governor-votes on a private ledger', () => {
     expect(r.sim.events.map((e) => e.name)).toEqual(['CheckedIn'])
     const seen = (await b.readLive()).state.seen
     expect(seen?.[4]).toBe(BigInt(r.round))
+  })
+
+  test('the guardian pauses; three seats resume with the itob(cycle) ballot', async () => {
+    const paused = await act(seats[0] as algosdk.Account, { method: 'pause', args: [] })
+    expect(paused.sim.events.map((e) => e.name)).toEqual(['Paused'])
+    const tallies: string[] = []
+    for (const s of seats.slice(0, 3)) {
+      const r = await act(s, { method: 'resume', args: [] })
+      expect(r.sim.failure).toBeUndefined()
+      tallies.push(row(r.review, 'Tally after this vote'))
+      if (tallies.length === 3) expect(r.sim.events.map((e) => e.name)).toEqual(['Vote', 'Resumed'])
+    }
+    expect(tallies).toEqual([
+      '1 approve · needs 3 of 5',
+      '2 approve · needs 3 of 5',
+      '3 approve · needs 3 of 5 · this vote decides',
+    ])
+    expect((await b.readLive()).cycle).toBe(2n)
   })
 
   test('an automated attester can attest and every other call is refused', async () => {
@@ -257,5 +299,26 @@ describe.skipIf(!run)('governor-votes on a private ledger', () => {
       expect((await act(attester, a)).sim.failure).toContain('not a current admin')
     const { rolesOf } = await import('../src/gov/roles')
     expect(rolesOf((await b.readLive()).state, addr(attester))).toEqual({ seat: null, guardian: false, auto: true })
+  })
+
+  test('a majority replaces the roster with 11 seats, then 11 with 11, within the flat fee', async () => {
+    const extra = Array.from({ length: 6 }, acct)
+    const sp = await tx.suggested()
+    for (const a of extra) {
+      keyOf.set(addr(a), a.sk)
+      await send([tx.payment(addr(bank), addr(a), 1_000_000, sp)])
+    }
+    const roster = [...seats, ...extra].map(addr)
+    const vote = async (voters: algosdk.Account[], list: string[]) => {
+      for (const s of voters) {
+        const r = await act(s, { method: 'replaceAdmins', args: [list] })
+        expect(r.sim.failure).toBeUndefined()
+        expect(r.review.txns[0]?.fee).toBe(30_000n)
+      }
+      expect((await b.readLive()).state.seats).toEqual(list)
+    }
+    await vote(seats.slice(0, 3), roster)
+    // The heaviest roster change: 11 kept seats, every one moved.
+    await vote([...seats, ...extra].slice(0, 6), [...roster].reverse())
   })
 })

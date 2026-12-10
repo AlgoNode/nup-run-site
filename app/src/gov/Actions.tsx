@@ -94,25 +94,28 @@ function ReleaseVote({
   onAction,
 }: Pick<Props, 'releases' | 'round' | 'address' | 'gate'> & { seat: number; onAction: (a: Action) => void }) {
   const [picked, setPicked] = useState<Picked | null>(null)
-  const [check, setCheck] = useState<ReleaseCheck | null>(null)
+  // The hold table read for this target and address; kept across round polls so Approve never flickers on.
+  const [check, setCheck] = useState<{ key: string; c: ReleaseCheck | null } | null>(null)
   const holds = hasMethod('hold')
-  const targetHex = picked ? toHex(picked.target) : ''
+  const key = picked ? `${toHex(picked.target)}/${address}` : ''
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-read the hold table when the target or round changes
   useEffect(() => {
-    setCheck(null)
     if (!picked || !holds) return
     let live = true
     releaseCheck(picked.target, address, BigInt(round))
-      .then((c) => live && setCheck(c))
-      .catch(() => live && setCheck(null))
+      .then((c) => live && setCheck({ key, c }))
+      .catch(() => live && setCheck((old) => (old?.key === key ? old : { key, c: null })))
     return () => {
       live = false
     }
-  }, [targetHex, round, address, holds])
+  }, [key, round, holds])
+  const current = check?.key === key ? check.c : null
+  const pending = holds && !!picked && check?.key !== key
+  const targetHex = picked ? toHex(picked.target) : ''
   const pointer = gate.holds.get(address)
   const myHold = pointer && pointer.until > BigInt(round) ? pointer : null
   const holdLength = num(gate, 'holdRounds')
-  const blocker = check?.others[0]
+  const blocker = current?.others[0]
   const release = picked?.manifest ? { target: picked.target, manifest: picked.manifest } : null
   const vote = (m: string, args: algosdk.ABIValue[]) =>
     onAction({ method: m, args, release: release ?? (picked ? { target: picked.target } : undefined) })
@@ -131,7 +134,8 @@ function ReleaseVote({
         <button
           type="button"
           className="btn btn-primary"
-          disabled={!release || !!blocker}
+          disabled={!release || !!blocker || pending}
+          title={pending ? 'Reading the hold table' : undefined}
           onClick={() => release && vote('approveRelease', [release.target, release.manifest])}
         >
           Approve
@@ -150,15 +154,15 @@ function ReleaseVote({
           <button
             type="button"
             className="btn"
-            disabled={!picked || !!check?.used}
-            title={check?.used ? 'You held this digest before; each address can hold it once.' : undefined}
+            disabled={!picked || !!current?.used}
+            title={current?.used ? 'You held this digest before; each address can hold it once.' : undefined}
             onClick={() => picked && vote('hold', [picked.target])}
           >
             Hold
           </button>
         )}
         {method('abstain') && (
-          <button type="button" className="btn" disabled={!picked} onClick={() => vote('abstain', [])}>
+          <button type="button" className="btn" onClick={() => vote('abstain', [])}>
             Abstain
           </button>
         )}
@@ -179,7 +183,7 @@ function ReleaseVote({
           </button>
         </p>
       )}
-      {check?.mine && <p className="hint">You hold this release; your approval ends the hold and counts at once.</p>}
+      {current?.mine && <p className="hint">You hold this release; your approval ends the hold and counts at once.</p>}
       {myHold && targetHex && toHex(myHold.target) !== targetHex && (
         <p className="warn">
           You hold {short(toHex(myHold.target), 6)} until round {myHold.until.toLocaleString('en')}. Approve, reject,

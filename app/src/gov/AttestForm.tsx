@@ -1,27 +1,13 @@
 // The attest form: release, verdict and report digest, then TxFlow. Loaded with algosdk for a seat or attester key.
 import { useCallback, useEffect, useState } from 'react'
 import { hex, sha256 } from '../chain'
-import { cfg } from '../config'
-import { algod } from '../tx'
 import { TxFlow } from '../ui/TxFlow'
-import { type Action, build } from './build'
+import { type Action, approvedReleases, build } from './build'
 import type { KnownRelease } from './GovActions'
 import { type Picked, ReleasePicker } from './ReleasePicker'
 import { parseDigest } from './roles'
 
 const verdicts = ['reproduced', 'tested', 'concern'] as const
-
-/** Approved releases from the gate's t<target> boxes (value: approval txid ‖ manifest digest). */
-async function approvedReleases(): Promise<KnownRelease[]> {
-  const { boxes } = await algod.getApplicationBoxes(cfg.appId).do()
-  const names = boxes.map((b) => b.name).filter((n) => n.length === 33 && n[0] === 0x74)
-  return Promise.all(
-    names.map(async (n) => {
-      const { value } = await algod.getApplicationBoxByName(cfg.appId, n).do()
-      return { target: n.slice(1), manifest: value.slice(32, 64), approved: true }
-    }),
-  )
-}
 
 export default function AttestForm({
   address,

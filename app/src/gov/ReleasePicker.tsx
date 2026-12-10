@@ -24,10 +24,12 @@ export function ReleasePicker({
   approvedOnly?: boolean
 }) {
   const list = releases.filter((r) => r.approved || !approvedOnly)
-  const [pick, setPick] = useState(initial?.target ? 'hand' : list.length ? '0' : 'hand')
+  // Options are keyed by their digests, so a refreshed list never moves the selection to another release.
+  const id = (r: KnownRelease) => `${toHex(r.target)}/${toHex(r.manifest)}`
+  const [pick, setPick] = useState(initial?.target ? 'hand' : list[0] ? id(list[0]) : 'hand')
   const [t, setT] = useState(initial?.target ?? '')
   const [m, setM] = useState(initial?.manifest ?? '')
-  const chosen = pick === 'hand' ? null : list[Number(pick)]
+  const chosen = pick === 'hand' ? null : list.find((r) => id(r) === pick)
   const target = chosen ? chosen.target : parseDigest(t)
   const man = chosen ? chosen.manifest : parseDigest(m)
   const key = `${target ? toHex(target) : ''}/${man ? toHex(man) : ''}`
@@ -38,8 +40,8 @@ export function ReleasePicker({
       <label className="field">
         Release
         <select value={pick} onChange={(e) => setPick(e.target.value)}>
-          {list.map((r, i) => (
-            <option key={toHex(r.target) + toHex(r.manifest)} value={String(i)}>
+          {list.map((r) => (
+            <option key={id(r)} value={id(r)}>
               {r.label ?? short(toHex(r.target), 8)} · {r.approved ? 'approved' : 'under vote'}
             </option>
           ))}
