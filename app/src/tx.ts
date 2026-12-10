@@ -108,11 +108,18 @@ export interface Simulation {
 }
 
 /** Simulates the group as if signed, against current state. */
-export async function simulate(txns: algosdk.Transaction[]): Promise<Simulation> {
+// Signatures already held (LogicSig members) are simulated as is.
+export async function simulate(
+  txns: algosdk.Transaction[],
+  presigned: (Uint8Array | null)[] = [],
+): Promise<Simulation> {
   const req = new algosdk.modelsv2.SimulateRequest({
     txnGroups: [
       new algosdk.modelsv2.SimulateRequestTransactionGroup({
-        txns: txns.map((txn) => new algosdk.SignedTransaction({ txn })),
+        txns: txns.map((txn, i) => {
+          const held = presigned[i]
+          return held ? algosdk.decodeSignedTransaction(held) : new algosdk.SignedTransaction({ txn })
+        }),
       }),
     ],
     allowEmptySignatures: true,

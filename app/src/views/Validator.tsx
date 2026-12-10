@@ -162,7 +162,7 @@ export default function Validator() {
         </div>
         <aside className="view" aria-label="New delegation">
           <Suspense fallback={null}>
-            <Delegation owner={owner} />
+            <Delegation key={owner ?? ''} owner={owner} />
           </Suspense>
         </aside>
       </div>
