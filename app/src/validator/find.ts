@@ -11,12 +11,15 @@ import {
   decodeCalendar,
   decodeGlobal,
   decodeHoldTable,
+  decodeProposal,
   decodeReleaseBox,
   detectProgram,
   type HoldEntry,
   hasMethod,
   holdKey,
   type Program,
+  proposalKey,
+  type ReleaseProposal,
   releaseKey,
 } from '../contract'
 import {
@@ -60,6 +63,8 @@ export interface Gate {
   program: Program
   /** The release's gate program has hold() (new contract): bookings check for running holds. */
   holds: boolean
+  /** The gate runs the pinned program with release proposals: nodes read p‖manifest (lib/ledger.sh proposals). */
+  proposals: boolean
 }
 
 export interface Release {
@@ -68,6 +73,8 @@ export interface Release {
   manifest: Uint8Array
   /** Seats holding this target, from H boxes (new contract only). */
   heldBy: HoldEntry[]
+  /** The manifest's release proposal (gates with proposals; null when the box is missing or malformed). */
+  proposal?: ReleaseProposal | null
 }
 
 export interface Chain {
@@ -136,6 +143,7 @@ export async function readGate(src: Source, gateId: number): Promise<Gate> {
     registryPinned,
     program,
     holds: hasMethod('hold'),
+    proposals: program.kind === 'current' && hasMethod('proposeRelease'),
   }
 }
 
@@ -166,7 +174,12 @@ export async function readChain(src: Source, gateId: number): Promise<Chain> {
     if (!r) return null
     const table = gate.holds ? await src.box(gateId, holdKey(target)) : null
     const held = table ? activeHolds(decodeHoldTable(table), gate.round) : []
-    return { target, approvalId: r.approvalId, manifest: r.manifest, heldBy: held }
+    const release: Release = { target, approvalId: r.approvalId, manifest: r.manifest, heldBy: held }
+    if (gate.proposals) {
+      const p = await src.box(gateId, proposalKey(r.manifest))
+      release.proposal = p && decodeProposal(proposalKey(r.manifest), p)
+    }
+    return release
   })
   return {
     gate,

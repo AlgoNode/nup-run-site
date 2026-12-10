@@ -178,5 +178,22 @@ test.skipIf(!process.env.NUP_DEV_RELEASE)(
         1000,
       ),
     ).toThrow('on hold')
+    // Gates with proposals (lib/ledger.sh check_proposal): the node installs only a digest the proposal lists.
+    const proposing = { ...current, gate: { ...current.gate, proposals: true } }
+    const free = { ...(chain.releases[0] as NonNullable<(typeof chain.releases)[0]>), heldBy: [] }
+    const book = (proposal: typeof free.proposal) =>
+      bookingInput(
+        proposing,
+        node as NonNullable<typeof node>,
+        { release: { ...free, proposal }, expiry: 800, requested: 0n },
+        1000,
+      )
+    expect(() => book(null)).toThrow('release proposal mismatch: the manifest has no release proposal')
+    expect(() => book({ manifest: free.manifest, version: '5.3.0', digests: [new Uint8Array(32)] })).toThrow(
+      'does not list this digest',
+    )
+    expect(() => book({ manifest: free.manifest, version: '5.3.0', digests: [free.target] })).not.toThrow(
+      'release proposal mismatch',
+    )
   },
 )

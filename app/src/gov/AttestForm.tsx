@@ -2,9 +2,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { hex, sha256 } from '../chain'
 import { TxFlow } from '../ui/TxFlow'
-import { type Action, approvedReleases, build } from './build'
+import { type Action, approvedReleases, review } from './build'
 import type { KnownRelease } from './GovActions'
-import { type Picked, ReleasePicker } from './ReleasePicker'
+import { type Picked, ReleasePicker, useProposals } from './ReleasePicker'
 import { parseDigest } from './roles'
 
 const verdicts = ['reproduced', 'tested', 'concern'] as const
@@ -28,6 +28,7 @@ export default function AttestForm({
   const [note, setNote] = useState<string | null>(null)
   const [action, setAction] = useState<Action | null>(null)
   const [nonce, setNonce] = useState(0)
+  const proposals = useProposals()
   useEffect(() => {
     approvedReleases()
       .then(setReleases)
@@ -50,8 +51,7 @@ export default function AttestForm({
   }
   const run = useCallback(async () => {
     if (!action) throw new Error('nothing to attest')
-    const r = await build(action, address)
-    return { txns: r.txns, summary: r.summary }
+    return review(action, address)
   }, [action, address])
   if (!releases) return <p className="hint">Reading approved releases…</p>
   return (
@@ -61,7 +61,12 @@ export default function AttestForm({
           ? 'You attest as an automated attester (automated = 1); the call stamps no seat.'
           : `You attest as seat ${seat}; the call marks the seat active.`}
       </p>
-      <ReleasePicker releases={releases} initial={initial.target ? initial : undefined} onChange={setPicked} />
+      <ReleasePicker
+        releases={releases}
+        initial={initial.target ? initial : undefined}
+        onChange={setPicked}
+        proposals={proposals}
+      />
       <fieldset className="field">
         <legend>Verdict</legend>
         <div className="actions">

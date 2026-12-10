@@ -31,7 +31,7 @@ const bank = acct()
 const addr = (a: algosdk.Account) => a.addr.toString()
 const keyOf = new Map([...seats, attester, bank].map((a) => [addr(a), a.sk]))
 const digest = (n: number) => new Uint8Array(32).fill(n)
-const [t1, m1, t2, m2] = [digest(1), digest(2), digest(3), digest(4)]
+const [t1, m1, t2, m2, t3] = [digest(1), digest(2), digest(3), digest(4), digest(6)]
 
 async function send(txns: algosdk.Transaction[]): Promise<number> {
   const signed = txns.map((t) => {
@@ -168,6 +168,66 @@ describe.skipIf(!run)('governor-votes on a private ledger', () => {
     )
   })
 
+  // PR2: approveRelease needs the manifest's proposal. m1 lists t1 (a seat proposes), m2 lists t2 (the attester).
+  test('a seat and the automated attester propose; repeats, unlisted digests and wrong deposits are refused', async () => {
+    const { readProposals } = await import('../src/gov/propose')
+    const propose = (who: algosdk.Account, manifest: Uint8Array, version: bigint[], ...digests: Uint8Array[]) =>
+      act(who, { method: 'proposeRelease', args: [...version, manifest, bytes.concat(digests)] })
+    const bySeat = await propose(seats[0] as algosdk.Account, m1, [5n, 3n, 0n], t1, t3)
+    expect(bySeat.sim.failure).toBeUndefined()
+    // propose_group: the deposit payment to the gate account, then the call with box p‖manifest.
+    expect(bySeat.review.txns[0]?.payment?.amount).toBe(50_900n)
+    expect(bySeat.review.txns[0]?.payment?.receiver.toString()).toBe(algosdk.getApplicationAddress(appId).toString())
+    expect(bySeat.review.txns[1]?.applicationCall?.boxes.map((x) => Buffer.from(x.name).toString('hex'))).toEqual([
+      Buffer.from(contract.proposalKey(m1)).toString('hex'),
+    ])
+    const e = bySeat.sim.events.find((x) => x.name === 'ReleaseProposed')
+    expect([e?.args.field2, e?.args.field3, e?.args.field4, e?.args.field5]).toEqual([0n, 5n, 3n, 0n])
+    const byBot = await propose(attester, m2, [5n, 3n, 1n], t2)
+    expect(byBot.sim.failure).toBeUndefined()
+    expect(byBot.review.txns[0]?.payment?.amount).toBe(38_100n)
+    expect(byBot.sim.events.find((x) => x.name === 'ReleaseProposed')?.args.field2).toBe(1n)
+    // The version on chain is the proposal's, read back from the p boxes.
+    expect((await readProposals()).map((p) => [p.version, p.digests.length])).toEqual([
+      ['5.3.1', 1],
+      ['5.3.0', 2],
+    ])
+    const again = await propose(seats[1] as algosdk.Account, m1, [5n, 3n, 0n], t1)
+    expect(again.review.refusal).toContain('manifest already proposed')
+    expect(again.review.blocking).toBe(true)
+    expect(again.sim.failure).toContain('manifest already proposed')
+    const unlisted = await act(seats[0] as algosdk.Account, { method: 'approveRelease', args: [t2, m1] })
+    expect(unlisted.review.refusal).toContain('release not proposed')
+    expect(unlisted.sim.failure).toContain('release not proposed')
+    // A wrong deposit: the app's group with the payment one microAlgo short.
+    const m5 = digest(5)
+    const wrong = await b.build(
+      { method: 'proposeRelease', args: [5n, 3n, 2n, m5, t1] },
+      addr(seats[0] as algosdk.Account),
+    )
+    const sp = await tx.suggested()
+    const call = tx.call(
+      {
+        method: 'proposeRelease',
+        args: [5n, 3n, 2n, m5, t1],
+        sender: addr(seats[0] as algosdk.Account),
+        boxes: [contract.proposalKey(m5)],
+        fee: 20_000,
+      },
+      sp,
+    )
+    const short = tx.group([
+      tx.payment(
+        addr(seats[0] as algosdk.Account),
+        tx.appAddress(),
+        (wrong.txns[0]?.payment?.amount as bigint) - 1n,
+        sp,
+      ),
+      call,
+    ])
+    expect((await tx.simulate(short)).failure).toContain('missing permit storage deposit')
+  })
+
   test('one reject raises the threshold from 3 to 4 approvals', async () => {
     const [s0, s1, s2, s3, s4] = seats as [
       algosdk.Account,
@@ -178,11 +238,15 @@ describe.skipIf(!run)('governor-votes on a private ledger', () => {
     ]
     const seq = (await b.readLive()).sequence
     const first = await act(s0, { method: 'approveRelease', args: [t1, m1] })
-    // CLI parity: approveRelease references t<target> then H<target>, with 20 minimum fees.
+    // CLI parity (method_refs): approveRelease references t<target>, H<target> and p<manifest>, with 20 minimum fees.
     expect(first.review.txns[0]?.applicationCall?.boxes.map((x) => Buffer.from(x.name).toString('hex'))).toEqual([
       Buffer.from(contract.releaseKey(t1)).toString('hex'),
       Buffer.from(contract.holdKey(t1)).toString('hex'),
+      Buffer.from(contract.proposalKey(m1)).toString('hex'),
     ])
+    expect(row(first.review, 'Release proposal')).toBe(
+      'version 5.3.0 · one vote approves one binary · 0 of 2 digests approved, 2 open',
+    )
     expect(first.review.txns[0]?.fee).toBe(20_000n)
     await act(s1, { method: 'approveRelease', args: [t1, m1] })
     const rej = await act(s4, { method: 'reject', args: [t1, m1] })
@@ -200,6 +264,14 @@ describe.skipIf(!run)('governor-votes on a private ledger', () => {
     expect(row(fourth.review, 'Tally after this vote')).toContain('this vote decides')
     expect(fourth.sim.events.map((e) => e.name)).toContain('ReleaseApproved')
     expect((await b.readLive()).sequence).toBe(seq + 1n)
+    // The Validator panel shows the approved release with the proposal's on-chain version and books it.
+    const { readChain } = await import('../src/validator/find')
+    const { liveSource } = await import('../src/validator/source')
+    const chain = await readChain(liveSource(ledger), appId)
+    expect(chain.gate.proposals).toBe(true)
+    expect(chain.releases.map((r) => [Buffer.from(r.target).toString('hex'), r.proposal?.version])).toEqual([
+      [Buffer.from(t1).toString('hex'), '5.3.0'],
+    ])
   })
 
   test('a hold refuses others, the holder’s approve ends it, abstain keeps an approve', async () => {

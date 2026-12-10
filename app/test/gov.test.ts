@@ -81,7 +81,9 @@ test.skipIf(!live)('testnet: a non-seat is refused with the contract message', a
   expect(s.failure).toContain('not a current admin')
 })
 
-test('the panel offers an automated attester only the Attest view, a seat its votes, anyone else a hint', async () => {
+test('the panel offers an automated attester the Attest view (and Propose), a seat its votes, anyone else a hint', async () => {
+  // The Propose form reads #/gov?manifest= from the location.
+  ;(globalThis as { location?: { hash: string } }).location ??= { hash: '' }
   const { renderToStaticMarkup } = await import('react-dom/server')
   const { createElement } = await import('react')
   const { GovPanel } = await import('../src/gov/GovActions')
@@ -101,12 +103,20 @@ test('the panel offers an automated attester only the Attest view, a seat its vo
   expect(auto).toContain('automated attester')
   expect(auto).not.toContain('Approve')
   expect(auto).not.toContain('Pause')
+  // Gates with proposals: the attester also gets the action panel, lazily, for Propose only.
+  expect(auto.includes('Loading the actions')).toBe(hasMethod('proposeRelease'))
+  const autoActions = renderToStaticMarkup(
+    createElement(Actions, { ...props, address: appAddress(), roles: rolesOf(gate, appAddress()) }),
+  )
+  expect(autoActions.includes('Propose a release')).toBe(hasMethod('proposeRelease'))
+  expect(autoActions).not.toContain('Your vote')
   expect(as('A7NMWS3NT3IUDMLVO26ULGXGIIOUQ3ND2TXSER6EBGRZNOBOUIQXHIBGDE')).toContain('holds no seat')
   const seat = renderToStaticMarkup(
     createElement(Actions, { ...props, address: seats[1] as string, roles: rolesOf(gate, seats[1] as string) }),
   )
   for (const label of ['Your vote', 'Approve', 'Withdraw my vote', 'Other matters', 'Pause installations now'])
     expect(seat).toContain(label)
+  expect(seat.includes('Propose a release')).toBe(hasMethod('proposeRelease'))
   if (hasMethod('hold')) for (const label of ['Reject', 'Hold', 'Abstain', 'Check in']) expect(seat).toContain(label)
 })
 

@@ -15,11 +15,14 @@ import {
   hasMethod,
   holdKey,
   num,
+  proposalDeposit,
+  proposalKey,
   releaseKey,
 } from '../contract'
 import { needed } from '../read/tally'
 import { algod, appAddress, call, group, method, payment, suggested } from '../tx'
 import type { KnownRelease } from './GovActions'
+import { approvedOf, lists, readProposal } from './propose'
 
 export interface Live {
   round: bigint
@@ -133,6 +136,18 @@ export interface Review {
   summary: [string, string][]
   /** Set when the contract will refuse the call, with the reason. */
   refusal?: string
+  /** The refusal is certain from chain state: the page stops before simulating. */
+  blocking?: boolean
+}
+
+/** The group and its summary for TxFlow; a certain refusal stops here with the contract's own words. */
+export async function review(
+  a: Action,
+  sender: string,
+): Promise<{ txns: algosdk.Transaction[]; summary: [string, string][] }> {
+  const r = await build(a, sender)
+  if (r.blocking) throw new Error(r.refusal)
+  return { txns: r.txns, summary: r.summary }
 }
 
 // Votes about releases end the caller's running hold, so they must reference its hold table.
@@ -168,11 +183,16 @@ export async function build(a: Action, sender: string): Promise<Review> {
     ['From', seat >= 0 ? `seat ${seat} · ${short(sender)}` : short(sender)],
   ]
   let refusal: string | undefined
+  let blocking = false
+  const proposals = hasMethod('proposeRelease')
 
   // Box references, in the CLI's order: the release table, the target's hold table, the running hold's table.
   const boxes: Uint8Array[] = []
   if (target && (a.method === 'approveRelease' || a.method === 'removeRelease')) boxes.push(releaseKey(target))
   if (holds && target && ['approveRelease', 'reject', 'hold'].includes(a.method)) boxes.push(holdKey(target))
+  // Gates with proposals: approveRelease reads the manifest's proposal, proposeRelease writes it.
+  if (proposals && manifest && ['approveRelease', 'proposeRelease'].includes(a.method))
+    boxes.push(proposalKey(manifest))
   const pointer = state.holds.get(sender)
   const running = holds && pointer && pointer.until > round ? pointer : null
   const endsHold = !!running && endsHoldMethods.includes(a.method)
@@ -211,6 +231,37 @@ export async function build(a: Action, sender: string): Promise<Review> {
       else if (check.full) refusal = 'hold table full: 32 holds on this digest'
       txns.push(payment(sender, appAddress(), deposit, sp))
     }
+  }
+
+  if (proposals && target && manifest && a.method === 'approveRelease') {
+    const [p, approved] = await Promise.all([readProposal(manifest), approvedReleases()])
+    if (!lists(p, target)) {
+      refusal = `release not proposed: ${p ? `the proposal of manifest ${short(hex(manifest), 6)} does not list this digest` : `manifest ${short(hex(manifest), 6)} has no release proposal`}`
+      blocking = true
+    } else if (p) {
+      const done = approvedOf(p, approved).length
+      rows.push([
+        'Release proposal',
+        `version ${p.version} · one vote approves one binary · ${done} of ${p.digests.length} digests approved, ${p.digests.length - done} open`,
+      ])
+    }
+  }
+  if (a.method === 'proposeRelease' && manifest) {
+    const count = (args[4] as Uint8Array).length / 32
+    const existing = await readProposal(manifest)
+    rows.push(
+      ['Version', args.slice(0, 3).join('.')],
+      ['Digests', `${count}`],
+      [
+        'Deposit',
+        `${(proposalDeposit(count) / 1e6).toFixed(4)} ALGO to the gate, paid in the same group, not refunded`,
+      ],
+    )
+    if (existing) {
+      refusal = `manifest already proposed (version ${existing.version})`
+      blocking = true
+    }
+    txns.push(payment(sender, appAddress(), proposalDeposit(count), sp))
   }
 
   const mult =
@@ -260,5 +311,5 @@ export async function build(a: Action, sender: string): Promise<Review> {
     ])
   rows.push(['Fee', `${(fee / 1e6).toFixed(3)} ALGO (covers the contract's budget top-ups)`])
   if (refusal) rows.push(['Contract will refuse', refusal])
-  return { txns: group(txns), summary: rows, refusal }
+  return { txns: group(txns), summary: rows, refusal, blocking }
 }
