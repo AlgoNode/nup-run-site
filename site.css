@@ -208,3 +208,5 @@ fieldset.field label { display: inline-flex; gap: .35rem; align-items: center; }
 .gov-actions > *, .gov-vote > *, .pick > *, .pick .form-row > * { min-width: 0; }
 .pick select { width: 100%; text-overflow: ellipsis; }
 @media (max-width: 30rem) { .txflow .summary > div { grid-template-columns: 1fr; gap: 0; } }
+.form-row > * { min-width: 0; }
+.form-row select { width: 100%; text-overflow: ellipsis; }

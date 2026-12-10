@@ -192,8 +192,8 @@ test.skipIf(!process.env.NUP_DEV_RELEASE)(
     expect(() => book({ manifest: free.manifest, version: '5.3.0', digests: [new Uint8Array(32)] })).toThrow(
       'does not list this digest',
     )
-    expect(() => book({ manifest: free.manifest, version: '5.3.0', digests: [free.target] })).not.toThrow(
-      'release proposal mismatch',
+    expect(hex(book({ manifest: free.manifest, version: '5.3.0', digests: [free.target] }).target)).toBe(
+      hex(free.target),
     )
   },
 )
