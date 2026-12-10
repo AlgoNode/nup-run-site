@@ -113,6 +113,7 @@ export function bookingInput(chain: Chain, node: Node, c: BookingChoice, minFee:
   const refuse = (m: string): never => {
     throw new Refusal(m)
   }
+  programCheck(chain)
   if (gate.cycle % 2n === 1n) refuse('the gate is paused: no bookings until governance resumes it')
   if (!chain.releases.some((r) => r.approvalId.every((b, k) => b === c.release.approvalId[k])))
     refuse('this release is not approved on the gate')
@@ -153,6 +154,17 @@ export function bookingInput(chain: Chain, node: Node, c: BookingChoice, minFee:
   }
 }
 
+/** Only the gate program and delegation registry this release pins are driven through its ARC-56. */
+export function programCheck(chain: Chain): void {
+  const { gate } = chain
+  if (gate.program.kind !== 'current')
+    throw new Refusal(
+      `gate ${gate.id} runs ${gate.program.kind === 'older' ? `the ${gate.program.name} program` : 'a program this release does not pin'}; this page builds only for the current one`,
+    )
+  if (gate.registryPinned === 'unknown')
+    throw new Refusal(`delegation registry ${gate.delegation} runs a program this release does not pin`)
+}
+
 export interface CancelInput {
   kind: 'native' | 'reti'
   gate: number
@@ -165,8 +177,8 @@ export interface CancelInput {
   grants: Uint8Array[]
   key: Uint8Array
   reti_?: { validator: bigint; node: number; slots: Uint8Array; owner: boolean }
-  /** Size of the permit box being deleted (box I/O quota). */
-  permitBytes: number
+  /** Bytes of every box the call reads besides the calendar: permit, receipt, grants, Réti record (I/O quota). */
+  boxBytes: number
   minFee: number
 }
 
@@ -187,7 +199,7 @@ export function cancelGroup(i: CancelInput, sp: algosdk.SuggestedParams): algosd
     if (i.reti_.owner) foreign.splice(0, i.grants.length)
     if (i.reti_.owner) apps.splice(0, apps.length, i.reti)
   }
-  const bytes = calendarBytes + i.permitBytes + 16 + 4 * 105 + 500
+  const bytes = calendarBytes + i.boxBytes
   const refs = own.length + foreign.length
   const pad = Math.max(0, Math.ceil(bytes / 1024) - refs)
   const args = i.reti_
@@ -215,8 +227,10 @@ export function cancelGroup(i: CancelInput, sp: algosdk.SuggestedParams): algosd
 /** Who may cancel: B with the live grants, any native member alone (empty grants), the Réti owner, or B for Réti. */
 export function cancelInput(chain: Chain, node: Node, sender: string, minFee: number): CancelInput {
   const { gate } = chain
+  programCheck(chain)
   const permit = node.permit
   if (!permit) throw new Refusal('this node has no booking to cancel')
+  const permitBytes = node.kind === 'reti' ? 288 : 200 + 32 * node.members.length
   const memberAddrs = node.members.map((m) => algosdk.encodeAddress(m))
   const base = {
     kind: node.kind,
@@ -226,7 +240,8 @@ export function cancelInput(chain: Chain, node: Node, sender: string, minFee: nu
     sender,
     members: node.members,
     key: node.key,
-    permitBytes: node.kind === 'reti' ? 288 : 200 + 32 * node.members.length,
+    // permit, receipt, and (when passed) grant records and the Réti validator record
+    boxBytes: permitBytes + 16 + 105 * permit.grants.length + (node.reti?.recordBytes ?? 0),
     minFee,
   }
   if (node.reti) {

@@ -4,7 +4,7 @@
 // same scope from the node's local participation keys, lib/delegation.sh). A Réti node comes from the validator's
 // record in the Réti registry (owner, pool slots per node).
 import { address, hex, sha256 as webSha256 } from '../chain'
-import { decodeGlobal } from '../contract'
+import { decodeGlobal, detectProgram, type Program } from '../contract'
 import pins from '../generated/delegation-pins.json'
 import arc56 from '../generated/Updater.arc56.json'
 import {
@@ -49,6 +49,8 @@ export interface Gate {
   /** Millionths of online stake below which a node is a small validator. */
   threshold: number
   registryPinned: 'current' | 'v0.5.0' | 'unknown'
+  /** The gate's program against the release pins: only the current one is driven through this ARC-56. */
+  program: Program
   /** The release's gate program has hold() (new contract): bookings check for running holds. */
   holds: boolean
 }
@@ -85,7 +87,16 @@ export interface Node {
   delegate: string | null
   /** Native: whether the recomputed scope of the sorted owners matches the grants' scope. */
   scopeOk: boolean
-  reti?: { validator: bigint; node: number; slots: Uint8Array; owner: string; manager: string; pools: bigint[] }
+  reti?: {
+    validator: bigint
+    node: number
+    slots: Uint8Array
+    owner: string
+    manager: string
+    pools: bigint[]
+    /** Size of the validator's record box (box I/O quota of calls that read it). */
+    recordBytes: number
+  }
   permit: Permit | null
   receipt: Receipt | null
 }
@@ -96,6 +107,7 @@ const hasMethod = (name: string) =>
 export async function readGate(src: Source, gateId: number): Promise<Gate> {
   const round = await src.round()
   const [params, time] = await Promise.all([src.app(gateId), src.time(round)])
+  const program = await detectProgram(params)
   const s = decodeGlobal(params)
   const n = (k: string) => {
     const v = s.named[k]
@@ -128,6 +140,7 @@ export async function readGate(src: Source, gateId: number): Promise<Gate> {
     priority: Number(n('priorityLimit')),
     threshold: Number(n('smallThreshold')),
     registryPinned,
+    program,
     holds: hasMethod('hold'),
   }
 }
@@ -269,7 +282,15 @@ export async function findReti(src: Source, chain: Chain, validator: bigint): Pr
           ],
           delegate,
           scopeOk: true,
-          reti: { validator, node, slots, owner: v.owner, manager: v.manager, pools },
+          reti: {
+            validator,
+            node,
+            slots,
+            owner: v.owner,
+            manager: v.manager,
+            pools,
+            recordBytes: (rec as Uint8Array).length,
+          },
         }),
       )
     }

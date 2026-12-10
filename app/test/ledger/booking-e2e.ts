@@ -39,7 +39,8 @@ const { bookingGroup, bookingInput, cancelGroup, cancelInput } = await import('.
 const { liveSource } = await import('../../src/validator/source')
 const { mkdtempSync } = await import('node:fs')
 
-const work = mkdtempSync(`${process.env.TMPDIR ?? '/home/urtho/dev/tmp'}/nup-p4-e2e-`)
+if (!process.env.TMPDIR) throw new Error('set TMPDIR to a scratch directory')
+const work = mkdtempSync(`${process.env.TMPDIR}/nup-p4-e2e-`)
 const src = liveSource(algodUrl)
 const gate = Number(env.gate)
 

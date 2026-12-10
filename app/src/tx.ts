@@ -191,7 +191,7 @@ export function importSigned(bytes: Uint8Array, expected: algosdk.Transaction[])
   if (out.length !== expected.length)
     throw new Error(`the file holds ${out.length} transactions, expected ${expected.length}`)
   out.forEach((b, i) => {
-    const s = decode(b) as Map<string, unknown>
+    const s = decode(b, { useMap: true, intMode: IntMode.BIGINT }) as Map<string, unknown>
     const txn = algosdk.decodeUnsignedTransaction(encode(s.get('txn'), { sortKeys: true }))
     if (txn.txID() !== expected[i]?.txID())
       throw new Error(`transaction ${i + 1} in the file differs from the one shown`)

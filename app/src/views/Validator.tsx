@@ -47,9 +47,14 @@ export default function Validator() {
   }, [])
 
   const node = nodes?.[pick] ?? null
+  const typed = query.trim().toUpperCase()
   const owner = node
     ? (node.reti?.owner ?? (address && node.accounts.includes(address) ? address : node.accounts[0]))
-    : undefined
+    : /^[A-Z2-7]{58}$/.test(typed)
+      ? typed
+      : (address ?? undefined)
+  const gate = chain?.gate
+  const drivable = gate?.program.kind === 'current' && gate.registryPinned !== 'unknown'
 
   return (
     <div className="view">
@@ -96,6 +101,27 @@ export default function Validator() {
         </div>
       </form>
       {busy && <p className="hint">{busy}…</p>}
+      {gate && gate.program.kind !== 'current' && (
+        <p className="notice">
+          Gate {gate.id} runs{' '}
+          {gate.program.kind === 'older'
+            ? `the ${gate.program.name} program`
+            : `a program NodeUp ${cfg.updater} does not pin (sha256 ${gate.program.hash.slice(0, 16)}…)`}
+          . This page shows it read-only.
+        </p>
+      )}
+      {gate && gate.registryPinned !== 'current' && (
+        <p className="notice">
+          Delegation registry {gate.delegation}{' '}
+          {gate.registryPinned === 'v0.5.0' ? 'runs the v0.5.0 program' : 'runs a program this release does not pin'}.
+        </p>
+      )}
+      {gate && cfg.registry !== 0 && gate.delegation !== cfg.registry && (
+        <p className="notice">
+          The gate names delegation registry {gate.delegation}; this site was built for {cfg.registry}. Grants are read
+          from the gate's.
+        </p>
+      )}
       {error && <p className="notice">{error}</p>}
       {nodes && nodes.length === 0 && (
         <p className="notice">
@@ -123,9 +149,14 @@ export default function Validator() {
       <div className="validator-grid">
         <div className="view">
           {chain && node && <NodeCard chain={chain} node={node} />}
-          {chain && node && (
+          {chain && node && drivable && (
             <Suspense fallback={<p className="hint">Loading the transaction builder…</p>}>
-              <Actions chain={chain} node={node} onChanged={() => void find(query)} />
+              <Actions
+                key={`${node.kind}-${node.reti?.node ?? ''}-${node.delegate}-${node.scopeOk}`}
+                chain={chain}
+                node={node}
+                onChanged={() => void find(query)}
+              />
             </Suspense>
           )}
         </div>
