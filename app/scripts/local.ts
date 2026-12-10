@@ -73,7 +73,7 @@ const csp = [
   `script-src ${await hashes('script')}`,
   style,
   'img-src data:',
-  'font-src data:',
+  'font-src data: https://fonts.gstatic.com',
   connect,
   "base-uri 'none'",
   "form-action 'none'",
