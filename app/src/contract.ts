@@ -106,6 +106,27 @@ export const hasMethod = (name: string): boolean => methodNames.has(name)
 export const releaseKey = (target: Uint8Array): Uint8Array => concat([utf8('t'), target])
 export const holdKey = (target: Uint8Array): Uint8Array => concat([utf8('H'), target])
 export const calendarKey = utf8('calendar')
+// Release proposals (gates with proposeRelease): "p" ‖ manifest digest → itob(major) ‖ itob(minor) ‖ itob(patch) ‖
+// 1 to 8 raw algod digests. Written once, never changed or deleted. lib/ledger.sh check_proposal reads the same box.
+export const proposalKey = (manifest: Uint8Array): Uint8Array => concat([utf8('p'), manifest])
+
+export interface ReleaseProposal {
+  manifest: Uint8Array
+  /** "major.minor.patch", as the node compares it with the manifest entry's version. */
+  version: string
+  digests: Uint8Array[]
+}
+
+export function decodeProposal(name: Uint8Array, value: Uint8Array): ReleaseProposal | null {
+  const n = (value.length - 24) / 32
+  if (name.length !== 33 || name[0] !== 0x70 || !Number.isInteger(n) || n < 1 || n > 8) return null
+  const version = [0, 8, 16].map((at) => u64(value, at).toString()).join('.')
+  const digests = Array.from({ length: n }, (_, i) => value.slice(24 + 32 * i, 56 + 32 * i))
+  return { manifest: name.slice(1), version, digests }
+}
+
+/** Deposit the gate charges for a proposal of `count` digests (paid in the payment just before the call). */
+export const proposalDeposit = (count: number): number => 2500 + 400 * (57 + 32 * count)
 
 export interface ReleaseBox {
   target: Uint8Array

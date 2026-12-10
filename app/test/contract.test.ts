@@ -40,3 +40,17 @@ test('address encoding matches the Algorand checksum', () => {
   expect(address(zero)).toBe('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ')
   expect(b64('AAE=')).toEqual(new Uint8Array([0, 1]))
 })
+
+test('release proposal box: version and digests, deposit as GOVERNANCE.md lists it', async () => {
+  const { concat, itob, utf8 } = await import('../src/chain')
+  const { decodeProposal, proposalDeposit, proposalKey } = await import('../src/contract')
+  const manifest = new Uint8Array(32).fill(7)
+  const d = [new Uint8Array(32).fill(1), new Uint8Array(32).fill(2)]
+  const p = decodeProposal(proposalKey(manifest), concat([itob(5), itob(1), itob(1), ...d]))
+  expect(p?.version).toBe('5.1.1')
+  expect(p?.digests).toEqual(d)
+  expect(p?.manifest).toEqual(manifest)
+  expect(decodeProposal(proposalKey(manifest), concat([itob(5), itob(1), itob(1)]))).toBeNull()
+  expect(decodeProposal(concat([utf8('t'), manifest]), concat([itob(5), itob(1), itob(1), ...d]))).toBeNull()
+  expect([1, 2, 4, 8].map(proposalDeposit)).toEqual([38_100, 50_900, 76_500, 127_700])
+})
