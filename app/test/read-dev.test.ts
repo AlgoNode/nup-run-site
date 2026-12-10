@@ -1,3 +1,4 @@
+import { sha512_256 } from '@noble/hashes/sha2.js'
 // History and tally for the next contract (reject, hold, abstain, checkIn, attestRelease, autoattest), from calls
 // built with that contract's ARC-56. Set NUP_DEV_RELEASE to a staged release dir (contract/Updater.arc56.json);
 // skipped when unset, because no released NodeUp ships that ABI yet.
@@ -27,7 +28,9 @@ const robot = algosdk.encodeAddress(new Uint8Array(32).fill(9))
 function event(name: string, values: algosdk.ABIValue[]): Uint8Array {
   const e = (arc.events as EventJson[]).find((x) => x.name === name) as EventJson
   const types = e.args.map((a) => a.type).join(',')
-  const sel = algosdk.ABIMethod.fromSignature(`${name}(${types})void`).getSelector()
+  // ARC-28: SHA-512/256 of "Name(types)" without a return type (the compiled contract logs 0446ba9d for
+  // GrowthReserveChanged(uint64,uint64)).
+  const sel = sha512_256(new TextEncoder().encode(`${name}(${types})`)).slice(0, 4)
   return Uint8Array.from([...sel, ...algosdk.ABIType.from(`(${types})`).encode(values)])
 }
 

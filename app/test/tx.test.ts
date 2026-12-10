@@ -34,3 +34,10 @@ test.skipIf(!live)('a seat withdrawVote simulates on the testnet gate', async ()
   const r = await simulate([call({ method: 'withdrawVote', args: [1n], sender: seat0 }, sp)])
   expect(r.failure ?? '').not.toContain('signature')
 })
+
+test('ARC-28 event selectors hash the signature without a return type', async () => {
+  const { decodeEvent } = await import('../src/tx')
+  // The compiled gate logs 0x0446ba9d for GrowthReserveChanged(uint64,uint64).
+  const log = Uint8Array.from([0x04, 0x46, 0xba, 0x9d, ...new Uint8Array(7), 1, ...new Uint8Array(7), 5])
+  expect(decodeEvent(log)?.name).toBe('GrowthReserveChanged')
+})
