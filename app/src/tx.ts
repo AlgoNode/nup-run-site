@@ -3,13 +3,15 @@
 // submit. Encoding, msgpack and ABI work come from algosdk; this module only wires them to the gate.
 // It is loaded lazily with the action views, so the read-only governance view stays without algosdk.
 
-import { decodeMulti } from 'algorand-msgpack'
+import { sha512_256 } from '@noble/hashes/sha2.js'
+import { decodeMulti, encode, IntMode } from 'algorand-msgpack'
 import algosdk from 'algosdk'
 import { cfg } from './config'
 import arc56 from './generated/Updater.arc56.json'
 import { getSession } from './session'
 
-export const algod = new algosdk.Algodv2('', cfg.algod, '')
+// No port argument: an empty one would clear a port given in the URL (local or private algod).
+export const algod = new algosdk.Algodv2('', cfg.algod)
 export const appAddress = (): string => algosdk.getApplicationAddress(cfg.appId).toString()
 
 type MethodJson = ConstructorParameters<typeof algosdk.ABIMethod>[0]
@@ -28,7 +30,7 @@ export interface CallSpec {
   sender: string
   /** Box names on the gate. */
   boxes?: Uint8Array[]
-  /** Boxes on other applications (registries). */
+  /** Boxes on other applications (registries); with `access`, boxes of the called app may be listed here too. */
   foreignBoxes?: { appId: number; name: Uint8Array }[]
   accounts?: string[]
   apps?: number[]
@@ -36,6 +38,8 @@ export interface CallSpec {
   fee?: number
   appId?: number
   note?: Uint8Array
+  /** References as one access list (`goal app method --access`): accounts, apps, then boxes, each in given order. */
+  access?: boolean
 }
 
 export async function suggested(): Promise<algosdk.SuggestedParams> {
@@ -47,7 +51,10 @@ export function call(spec: CallSpec, sp: algosdk.SuggestedParams): algosdk.Trans
   if (!m) throw new Error(`this gate's program has no ${spec.method}`)
   if (m.args.length !== spec.args.length) throw new Error(`${spec.method}: expected ${m.args.length} arguments`)
   const appId = spec.appId ?? cfg.appId
-  const appArgs = [m.getSelector(), ...m.args.map((a, i) => (a.type as algosdk.ABIType).encode(spec.args[i] as algosdk.ABIValue))]
+  const appArgs = [
+    m.getSelector(),
+    ...m.args.map((a, i) => (a.type as algosdk.ABIType).encode(spec.args[i] as algosdk.ABIValue)),
+  ]
   return algosdk.makeApplicationCallTxnFromObject({
     sender: spec.sender,
     appIndex: appId,
@@ -56,10 +63,15 @@ export function call(spec: CallSpec, sp: algosdk.SuggestedParams): algosdk.Trans
     accounts: spec.accounts,
     foreignApps: spec.apps,
     boxes: [
-      ...(spec.boxes ?? []).map((name) => ({ appIndex: appId, name })),
-      ...(spec.foreignBoxes ?? []).map((b) => ({ appIndex: b.appId, name: b.name })),
+      // In an access list the called app's own boxes carry index 0, as goal writes them.
+      ...(spec.boxes ?? []).map((name) => ({ appIndex: spec.access ? 0 : appId, name })),
+      ...(spec.foreignBoxes ?? []).map((b) => ({
+        appIndex: spec.access && b.appId === appId ? 0 : b.appId,
+        name: b.name,
+      })),
     ],
     note: spec.note,
+    convertToAccess: spec.access,
     suggestedParams: { ...sp, flatFee: true, fee: BigInt(spec.fee ?? Number(sp.minFee)) },
   })
 }
@@ -70,11 +82,13 @@ export function payment(
   amount: number | bigint,
   sp: algosdk.SuggestedParams,
   fee?: number,
+  note?: Uint8Array,
 ): algosdk.Transaction {
   return algosdk.makePaymentTxnWithSuggestedParamsFromObject({
     sender: from,
     receiver: to,
     amount: BigInt(amount),
+    note,
     suggestedParams: { ...sp, flatFee: true, fee: BigInt(fee ?? Number(sp.minFee)) },
   })
 }
@@ -133,7 +147,8 @@ export interface DecodedEvent {
 const events = ((arc56 as unknown as { events?: EventJson[] }).events ?? []).map((e) => {
   const tuple = algosdk.ABIType.from(`(${e.args.map((a) => a.type).join(',')})`) as algosdk.ABITupleType
   const sig = `${e.name}(${e.args.map((a) => a.type).join(',')})`
-  const selector = algosdk.ABIMethod.fromSignature(`${sig}void`).getSelector()
+  // ARC-28 hashes the signature without a return type (an ABI method selector would append one).
+  const selector = sha512_256(new TextEncoder().encode(sig)).slice(0, 4)
   return { ...e, tuple, selector }
 })
 
@@ -142,7 +157,10 @@ export function decodeEvent(log: Uint8Array): DecodedEvent | null {
   const e = events.find((x) => x.selector.every((b, i) => log[i] === b))
   if (!e) return null
   const values = e.tuple.decode(log.slice(4)) as algosdk.ABIValue[]
-  return { name: e.name, args: Object.fromEntries(e.args.map((a, i) => [a.name ?? `arg${i}`, values[i] as algosdk.ABIValue])) }
+  return {
+    name: e.name,
+    args: Object.fromEntries(e.args.map((a, i) => [a.name ?? `arg${i}`, values[i] as algosdk.ABIValue])),
+  }
 }
 
 /** goal's unsigned file: each transaction as a msgpack SignedTxn without a signature, concatenated. */
@@ -150,13 +168,20 @@ export function exportUnsigned(txns: algosdk.Transaction[]): Uint8Array {
   return concat(txns.map((txn) => algosdk.encodeMsgpack(new algosdk.SignedTransaction({ txn }))))
 }
 
+/**
+ * Splits a goal file (concatenated msgpack SignedTxn maps) into one encoding per transaction. Each map is decoded and
+ * re-encoded canonically (sorted keys, as goal and algosdk write them); the txID check in importSigned catches any
+ * difference.
+ */
+export function splitFile(bytes: Uint8Array): Uint8Array[] {
+  return [...decodeMulti(bytes, { useMap: true, intMode: IntMode.BIGINT })].map((obj) =>
+    algosdk.encodeMsgpack(algosdk.decodeSignedTransaction(encode(obj, { sortKeys: true }))),
+  )
+}
+
 /** Reads a goal-signed file (concatenated SignedTxns) and checks it signs exactly the expected group. */
 export function importSigned(bytes: Uint8Array, expected: algosdk.Transaction[]): Uint8Array[] {
-  const out: Uint8Array[] = []
-  for (const obj of decodeMulti(bytes, { useMap: true, rawBinaryStringValues: true, intMode: 3 })) {
-    const stxn = algosdk.SignedTransaction.fromEncodingData(obj)
-    out.push(algosdk.encodeMsgpack(stxn))
-  }
+  const out = splitFile(bytes)
   if (out.length !== expected.length)
     throw new Error(`the file holds ${out.length} transactions, expected ${expected.length}`)
   out.forEach((b, i) => {

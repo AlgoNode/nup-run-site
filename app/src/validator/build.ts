@@ -1,0 +1,259 @@
+// Booking and cancellation groups. The booking group is the one `updater.sh booking-request` writes
+// (lib/booking-request.sh): an optional permit deposit from B to the gate, then bookNative or bookReti with a flat fee
+// of 257 minimum fees and the same references, written as one access list in the same order. Like goal, each
+// transaction carries a random 8-byte note and the application call omits the genesis ID.
+// Loaded lazily with the actions: this module pulls in algosdk through tx.ts.
+import algosdk from 'algosdk'
+import { call, group, payment } from '../tx'
+import type { Chain, Node, Release } from './find'
+import { live } from './find'
+import {
+  bookingFeeFactor,
+  calendarBytes,
+  calendarKey,
+  cat,
+  equal,
+  permitDeposit,
+  receiptKey,
+  releaseKey,
+  retiValidatorKey,
+  smallMarker,
+} from './layout'
+
+export interface BookingInput {
+  kind: 'native' | 'reti'
+  gate: number
+  delegation: number
+  reti: number
+  delegate: string
+  target: Uint8Array
+  approvalId: Uint8Array
+  consent: Uint8Array
+  expiry: number
+  /** 0 earliest ordinary start, 1 priority (small validators, current hour), or a UNIX UTC hour boundary. */
+  requested: bigint
+  /** Sorted raw member keys (native) and their addresses in account-reference order. */
+  members: Uint8Array[]
+  accounts: string[]
+  /** Native: one grant per member in member order. Réti: the owner's grant. */
+  grants: Uint8Array[]
+  key: Uint8Array
+  reti_?: { validator: bigint; node: number; slots: Uint8Array }
+  /** Permit storage deposit (0 when the permit exists and is reused). */
+  deposit: number
+  minFee: number
+}
+
+const randomNote = (): Uint8Array => crypto.getRandomValues(new Uint8Array(8))
+
+/** `notes` replaces the random notes (test vectors compare against a CLI file). */
+export function bookingGroup(
+  i: BookingInput,
+  sp: algosdk.SuggestedParams,
+  notes?: Uint8Array[],
+): algosdk.Transaction[] {
+  const gateAddress = algosdk.getApplicationAddress(i.gate).toString()
+  const n = notes ?? [randomNote(), randomNote()]
+  const release = [i.target, i.approvalId, i.consent, BigInt(i.expiry)]
+  const own = [releaseKey(i.target), i.key, receiptKey(i.key), calendarKey].map((name) => ({ appId: i.gate, name }))
+  const grantBoxes = i.grants.map((name) => ({ appId: i.delegation, name }))
+  const app = i.reti_
+    ? call(
+        {
+          method: 'bookReti',
+          args: [
+            ...release,
+            i.reti_.validator,
+            BigInt(i.reti_.node),
+            i.reti_.slots,
+            i.grants[0] as Uint8Array,
+            i.requested,
+          ],
+          sender: i.delegate,
+          accounts: i.accounts,
+          apps: [i.delegation, i.reti],
+          foreignBoxes: [...grantBoxes, { appId: i.reti, name: retiValidatorKey(i.reti_.validator) }, ...own],
+          fee: bookingFeeFactor * i.minFee,
+          note: n[1],
+          access: true,
+          appId: i.gate,
+        },
+        { ...sp, genesisID: '' },
+      )
+    : call(
+        {
+          method: 'bookNative',
+          args: [...release, cat(...i.members), cat(...i.grants), i.requested],
+          sender: i.delegate,
+          accounts: i.accounts,
+          apps: [i.delegation],
+          foreignBoxes: [...grantBoxes, ...own],
+          fee: bookingFeeFactor * i.minFee,
+          note: n[1],
+          access: true,
+          appId: i.gate,
+        },
+        { ...sp, genesisID: '' },
+      )
+  if (!i.deposit) return [app]
+  return group([payment(i.delegate, gateAddress, i.deposit, sp, i.minFee, n[0]), app])
+}
+
+export class Refusal extends Error {}
+
+export interface BookingChoice {
+  release: Release
+  expiry: number
+  requested: bigint
+}
+
+/** Checks what the CLI and the gate check before a booking, and returns the group's inputs. */
+export function bookingInput(chain: Chain, node: Node, c: BookingChoice, minFee: number): BookingInput {
+  const { gate } = chain
+  const refuse = (m: string): never => {
+    throw new Refusal(m)
+  }
+  if (gate.cycle % 2n === 1n) refuse('the gate is paused: no bookings until governance resumes it')
+  if (!chain.releases.some((r) => r.approvalId.every((b, k) => b === c.release.approvalId[k])))
+    refuse('this release is not approved on the gate')
+  if (c.release.heldBy.length)
+    refuse(
+      `this release is on hold by ${c.release.heldBy.map((h) => h.holder).join(', ')} until round ${c.release.heldBy[0]?.until}`,
+    )
+  if (!(c.expiry > gate.round && c.expiry <= gate.round + 60_000))
+    refuse(`expiry must lie after round ${gate.round} and at most 60,000 rounds ahead`)
+  if (!node.scopeOk)
+    refuse('the grants do not bind this exact member set (scope mismatch); every member needs a fresh grant')
+  if (!node.delegate) refuse('no delegate B: the node has no grant for this gate')
+  node.grants.forEach((g, k) => {
+    if (!g) refuse(`member ${node.accounts[k] ?? k} has no grant to ${node.delegate}`)
+    else if (!live(g, gate.round)) refuse(`grant ${algosdk.encodeAddress(g.id)} is revoked or expired`)
+    else if (BigInt(c.expiry) > g.expiry)
+      refuse(`booking would outlive grant ${algosdk.encodeAddress(g.id)} (expires round ${g.expiry})`)
+  })
+  const reuse = node.permit !== null
+  return {
+    kind: node.kind,
+    gate: gate.id,
+    delegation: gate.delegation,
+    reti: gate.reti,
+    delegate: node.delegate as string,
+    target: c.release.target,
+    approvalId: c.release.approvalId,
+    consent: gate.consent,
+    expiry: c.expiry,
+    requested: c.requested,
+    members: node.members,
+    accounts: node.accounts,
+    grants: node.grants.map((g) => (g as NonNullable<typeof g>).id),
+    key: node.key,
+    reti_: node.reti && { validator: node.reti.validator, node: node.reti.node, slots: node.reti.slots },
+    deposit: reuse ? 0 : permitDeposit(node.kind, node.members.length),
+    minFee,
+  }
+}
+
+export interface CancelInput {
+  kind: 'native' | 'reti'
+  gate: number
+  delegation: number
+  reti: number
+  sender: string
+  /** Native: sorted member keys. */
+  members: Uint8Array[]
+  /** Native: grants in member order, or empty for a member's own cancel. Réti: the grant recorded in the permit. */
+  grants: Uint8Array[]
+  key: Uint8Array
+  reti_?: { validator: bigint; node: number; slots: Uint8Array; owner: boolean }
+  /** Size of the permit box being deleted (box I/O quota). */
+  permitBytes: number
+  minFee: number
+}
+
+/**
+ * cancel(members, grants) or cancelReti(validator, node, slots, grant), with the permit, receipt and calendar boxes,
+ * the registry resources the call reads, and empty box references to cover the 3,200-byte calendar's I/O quota.
+ * Fee: one minimum fee plus one for each inner call the gate makes (registry grant lookups, Réti getters).
+ */
+export function cancelGroup(i: CancelInput, sp: algosdk.SuggestedParams): algosdk.Transaction[] {
+  const own = [i.key, receiptKey(i.key), calendarKey]
+  const foreign = i.grants.map((name) => ({ appId: i.delegation, name }))
+  let inner = i.grants.length
+  const apps = i.grants.length ? [i.delegation] : []
+  if (i.reti_) {
+    apps.push(i.reti)
+    foreign.push({ appId: i.reti, name: retiValidatorKey(i.reti_.validator) })
+    inner = i.reti_.owner ? 1 : 3
+    if (i.reti_.owner) foreign.splice(0, i.grants.length)
+    if (i.reti_.owner) apps.splice(0, apps.length, i.reti)
+  }
+  const bytes = calendarBytes + i.permitBytes + 16 + 4 * 105 + 500
+  const refs = own.length + foreign.length
+  const pad = Math.max(0, Math.ceil(bytes / 1024) - refs)
+  const args = i.reti_
+    ? [i.reti_.validator, BigInt(i.reti_.node), i.reti_.slots, i.grants[0] as Uint8Array]
+    : [cat(...i.members), cat(...i.grants)]
+  return [
+    call(
+      {
+        method: i.reti_ ? 'cancelReti' : 'cancel',
+        args,
+        sender: i.sender,
+        apps,
+        foreignBoxes: foreign,
+        boxes: [...own, ...Array.from({ length: pad }, () => new Uint8Array(0))],
+        fee: (1 + inner) * i.minFee,
+        note: randomNote(),
+        access: true,
+        appId: i.gate,
+      },
+      { ...sp, genesisID: '' },
+    ),
+  ]
+}
+
+/** Who may cancel: B with the live grants, any native member alone (empty grants), the Réti owner, or B for Réti. */
+export function cancelInput(chain: Chain, node: Node, sender: string, minFee: number): CancelInput {
+  const { gate } = chain
+  const permit = node.permit
+  if (!permit) throw new Refusal('this node has no booking to cancel')
+  const memberAddrs = node.members.map((m) => algosdk.encodeAddress(m))
+  const base = {
+    kind: node.kind,
+    gate: gate.id,
+    delegation: gate.delegation,
+    reti: gate.reti,
+    sender,
+    members: node.members,
+    key: node.key,
+    permitBytes: node.kind === 'reti' ? 288 : 200 + 32 * node.members.length,
+    minFee,
+  }
+  if (node.reti) {
+    const owner = sender === node.reti.owner
+    if (!owner && sender !== permit.delegate)
+      throw new Refusal('only the Réti validator owner or delegate B can cancel')
+    return {
+      ...base,
+      grants: [permit.grants[0] as Uint8Array],
+      reti_: { validator: node.reti.validator, node: node.reti.node, slots: permit.slots ?? node.reti.slots, owner },
+    }
+  }
+  if (memberAddrs.includes(sender)) return { ...base, grants: [] }
+  if (sender === permit.delegate) {
+    // The gate rechecks the grants the permit recorded; each must still be live.
+    const usable = permit.grants.every((id) => chain.grants.some((g) => equal(g.id, id) && live(g, gate.round)))
+    if (!usable) throw new Refusal('a booked grant is revoked or expired: a member must cancel with its own account')
+    return { ...base, grants: permit.grants }
+  }
+  throw new Refusal('connect delegate B or one of the member accounts to cancel')
+}
+
+/** The window a permit holds, as the gate assigned it. */
+export function windowText(start: bigint, end: bigint, weight: bigint): string {
+  const f = (s: bigint) => new Date(Number(s) * 1000).toISOString().slice(11, 16)
+  const day = new Date(Number(start) * 1000).toISOString().slice(0, 10)
+  const kind =
+    weight > smallMarker ? 'small-validator start' : `${(Number(weight) / 10_000).toFixed(2)}% of online stake reserved`
+  return `${day} ${f(start)}–${f(end)} UTC · ${kind}`
+}

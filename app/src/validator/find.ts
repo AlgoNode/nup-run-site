@@ -1,0 +1,294 @@
+// Find a node from what the chain holds: its grants in the delegation registry, its permit and receipt on the gate,
+// the calendar and the approved releases. A native node is the set of owners whose grants share one scope and one
+// delegate B; the set is accepted only when the scope recomputed from its sorted members matches (the CLI binds the
+// same scope from the node's local participation keys, lib/delegation.sh). A Réti node comes from the validator's
+// record in the Réti registry (owner, pool slots per node).
+import { address, hex, sha256 as webSha256 } from '../chain'
+import { decodeGlobal } from '../contract'
+import pins from '../generated/delegation-pins.json'
+import arc56 from '../generated/Updater.arc56.json'
+import {
+  activeHolds,
+  type CalendarHour,
+  calendarKey,
+  decodeCalendar,
+  decodeGrant,
+  decodePermit,
+  decodeReceipt,
+  decodeRetiValidator,
+  equal,
+  type Grant,
+  holdKey,
+  nativeKey,
+  nativeScope,
+  type Permit,
+  publicKey,
+  type Receipt,
+  receiptKey,
+  retiKey,
+  retiMembers,
+  retiScope,
+  retiValidatorKey,
+  slotPools,
+  sortedMembers,
+} from './layout'
+import { pool, type Source } from './source'
+
+export interface Gate {
+  id: number
+  round: number
+  /** Latest block timestamp, seconds. */
+  time: number
+  delegation: number
+  /** Réti registry (0: none). */
+  reti: number
+  consent: Uint8Array
+  cycle: bigint
+  ordinary: number
+  priority: number
+  /** Millionths of online stake below which a node is a small validator. */
+  threshold: number
+  registryPinned: 'current' | 'v0.5.0' | 'unknown'
+  /** The release's gate program has hold() (new contract): bookings check for running holds. */
+  holds: boolean
+}
+
+export interface Release {
+  target: Uint8Array
+  approvalId: Uint8Array
+  manifest: Uint8Array
+  /** Seats holding this target, from H boxes (new contract only). */
+  heldBy: { holder: string; until: bigint }[]
+}
+
+export interface Chain {
+  gate: Gate
+  releases: Release[]
+  calendar: CalendarHour[]
+  grants: Grant[]
+}
+
+export interface Node {
+  kind: 'native' | 'reti'
+  /** Permit box name on the gate. */
+  key: Uint8Array
+  scope: Uint8Array
+  /** Sorted raw member keys: participation accounts (native) or pool application accounts (Réti). */
+  members: Uint8Array[]
+  /** Member addresses in the CLI's account-reference order (sorted as text, lib/ledger.sh `jq keys`). */
+  accounts: string[]
+  /** Online stake per member, aligned with `members`, and the network's online stake. */
+  stakes: bigint[]
+  online: bigint
+  /** One grant per member (native) or the Réti owner's grant, aligned with `members` for native; null when missing. */
+  grants: (Grant | null)[]
+  delegate: string | null
+  /** Native: whether the recomputed scope of the sorted owners matches the grants' scope. */
+  scopeOk: boolean
+  reti?: { validator: bigint; node: number; slots: Uint8Array; owner: string; manager: string; pools: bigint[] }
+  permit: Permit | null
+  receipt: Receipt | null
+}
+
+const hasMethod = (name: string) =>
+  (arc56 as unknown as { methods: { name: string }[] }).methods.some((m) => m.name === name)
+
+export async function readGate(src: Source, gateId: number): Promise<Gate> {
+  const round = await src.round()
+  const [params, time] = await Promise.all([src.app(gateId), src.time(round)])
+  const s = decodeGlobal(params)
+  const n = (k: string) => {
+    const v = s.named[k]
+    return typeof v === 'bigint' ? v : 0n
+  }
+  const consent = s.named.consent
+  if (!(consent instanceof Uint8Array)) throw new Error(`application ${gateId} has no consent generation; not a gate`)
+  const delegation = Number(n('delegationRegistry'))
+  const reg = await src.app(delegation)
+  const approval = hex(await webSha256(Uint8Array.from(atob(reg['approval-program']), (c) => c.charCodeAt(0))))
+  const clear = hex(await webSha256(Uint8Array.from(atob(reg['clear-state-program']), (c) => c.charCodeAt(0))))
+  const p = pins as Record<string, string>
+  const registryPinned =
+    clear !== p['clear-state-program']
+      ? 'unknown'
+      : approval === p['approval-program']
+        ? 'current'
+        : approval === p['v0.5.0-approval-program']
+          ? 'v0.5.0'
+          : 'unknown'
+  return {
+    id: gateId,
+    round,
+    time,
+    delegation,
+    reti: Number(n('registry')),
+    consent,
+    cycle: n('cycle'),
+    ordinary: Number(n('ordinaryLimit')),
+    priority: Number(n('priorityLimit')),
+    threshold: Number(n('smallThreshold')),
+    registryPinned,
+    holds: hasMethod('hold'),
+  }
+}
+
+/** Every grant in the delegation registry (box name = grant ID = escrow address D). Consumed markers are skipped. */
+export async function readGrants(src: Source, registry: number): Promise<Grant[]> {
+  const names = (await src.boxNames(registry)).filter((n) => n.length === 32)
+  const values = await pool(names, 8, (n) => src.box(registry, n))
+  const out: Grant[] = []
+  names.forEach((n, i) => {
+    const v = values[i]
+    const g = v ? decodeGrant(n, v) : null
+    if (g) out.push(g)
+  })
+  return out
+}
+
+export async function readChain(src: Source, gateId: number): Promise<Chain> {
+  const gate = await readGate(src, gateId)
+  const [names, cal, grants] = await Promise.all([
+    src.boxNames(gateId),
+    src.box(gateId, calendarKey),
+    readGrants(src, gate.delegation),
+  ])
+  const targets = names.filter((n) => n.length === 33 && n[0] === 0x74).map((n) => n.slice(1))
+  const releases = await pool(targets, 8, async (target): Promise<Release | null> => {
+    const v = await src.box(gateId, Uint8Array.of(0x74, ...target))
+    if (!v || v.length !== 64) return null
+    const held = gate.holds ? activeHolds(await src.box(gateId, holdKey(target)), gate.round) : []
+    return { target, approvalId: v.slice(0, 32), manifest: v.slice(32, 64), heldBy: held }
+  })
+  return {
+    gate,
+    releases: releases.filter((r): r is Release => r !== null),
+    calendar: decodeCalendar(cal, gate.time),
+    grants,
+  }
+}
+
+export const live = (g: Grant, round: number) => g.active && g.expiry >= BigInt(round)
+const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+
+/** Prefers a live grant, then the latest expiry. */
+function best(gs: Grant[], round: number): Grant | null {
+  return (
+    [...gs].sort((a, b) => Number(live(b, round)) - Number(live(a, round)) || Number(b.expiry - a.expiry))[0] ?? null
+  )
+}
+
+async function finish(
+  src: Source,
+  chain: Chain,
+  node: Omit<Node, 'permit' | 'receipt' | 'stakes' | 'online'>,
+): Promise<Node> {
+  const g = chain.gate
+  const [permitBytes, receiptBytes, online, stakes] = await Promise.all([
+    src.box(g.id, node.key),
+    src.box(g.id, receiptKey(node.key)),
+    src.onlineStake().catch(() => 0n),
+    Promise.all(node.members.map((m) => src.stake(address(m)).catch(() => 0n))),
+  ])
+  return {
+    ...node,
+    permit: permitBytes ? decodePermit(permitBytes, node.kind === 'reti') : null,
+    receipt: receiptBytes ? decodeReceipt(receiptBytes) : null,
+    stakes,
+    online,
+  }
+}
+
+/** Native nodes whose grants name `addr` as owner A or delegate B. */
+export async function findNative(src: Source, chain: Chain, addr: string): Promise<Node[]> {
+  publicKey(addr)
+  const { gate, grants } = chain
+  const groups = new Map<string, Grant[]>()
+  for (const g of grants) {
+    const k = `${hex(g.scope)}/${g.delegate}`
+    groups.set(k, [...(groups.get(k) ?? []), g])
+  }
+  const out: Node[] = []
+  for (const gs of groups.values()) {
+    if (!gs.some((g) => g.owner === addr || g.delegate === addr)) continue
+    const owners = [...new Set(gs.map((g) => g.owner))]
+    const members = sortedMembers(owners.map(publicKey))
+    const scope = gs[0]?.scope ?? new Uint8Array(32)
+    const scopeOk = equal(nativeScope(gate.id, members), scope)
+    if (!scopeOk && !owners.includes(addr)) continue
+    out.push(
+      await finish(src, chain, {
+        kind: 'native',
+        key: nativeKey(members),
+        scope,
+        members,
+        accounts: [...owners].sort(byText),
+        grants: members.map((m) =>
+          best(
+            gs.filter((g) => g.owner === address(m)),
+            gate.round,
+          ),
+        ),
+        delegate: gs[0]?.delegate ?? null,
+        scopeOk,
+      }),
+    )
+  }
+  // Verified member sets first; a mismatched one is still shown (a stale or Réti-scoped grant of this owner).
+  return out.sort((a, b) => Number(b.scopeOk) - Number(a.scopeOk))
+}
+
+/** The nodes of a Réti validator that have pools assigned, each with the owner's grants for its scope. */
+export async function findReti(src: Source, chain: Chain, validator: bigint): Promise<Node[]> {
+  const { gate, grants } = chain
+  if (!gate.reti) throw new Error('this gate has no Réti registry')
+  const rec = await src.box(gate.reti, retiValidatorKey(validator))
+  const v = rec ? decodeRetiValidator(rec, validator) : null
+  if (!v) throw new Error(`Réti validator ${validator} not found in registry ${gate.reti}`)
+  const out: Node[] = []
+  for (let node = 1; node <= 8; node++) {
+    const slots = v.nodes[node - 1] as Uint8Array
+    const pools = slotPools(slots)
+    if (pools.every((p) => p === 0n)) continue
+    const members = retiMembers(slots)
+    const scope = retiScope(gate.id, validator, node, slots)
+    const mine = grants.filter((g) => g.owner === v.owner && equal(g.scope, scope))
+    const delegates = [...new Set(mine.map((g) => g.delegate))]
+    for (const delegate of delegates.length ? delegates : [null]) {
+      out.push(
+        await finish(src, chain, {
+          kind: 'reti',
+          key: retiKey(validator, node),
+          scope,
+          members,
+          accounts: members.map(address).sort(byText),
+          grants: [
+            best(
+              mine.filter((g) => g.delegate === delegate),
+              gate.round,
+            ),
+          ],
+          delegate,
+          scopeOk: true,
+          reti: { validator, node, slots, owner: v.owner, manager: v.manager, pools },
+        }),
+      )
+    }
+  }
+  return out
+}
+
+export async function findNodes(src: Source, chain: Chain, query: string): Promise<Node[]> {
+  const q = query.trim()
+  if (/^[0-9]{1,15}$/.test(q)) return findReti(src, chain, BigInt(q))
+  return findNative(src, chain, q.toUpperCase())
+}
+
+/** Small validator: the node's online share is below the gate's threshold (weight() compares unrounded). */
+export function isSmall(node: Node, gate: Gate): boolean | null {
+  if (node.online === 0n) return null
+  const total = node.stakes.reduce((a, b) => a + b, 0n)
+  return total * 1_000_000n < node.online * BigInt(gate.threshold)
+}
+
+export const shareText = (stake: bigint, online: bigint): string =>
+  online === 0n ? '?' : `${(Number((stake * 1_000_000n) / online) / 10_000).toFixed(2)}%`
