@@ -78,3 +78,36 @@ test.skipIf(!live)('testnet: a non-seat is refused with the contract message', a
   const s = await simulate((await build({ method: 'approveRelease', args: [target, manifest] }, appAddress())).txns)
   expect(s.failure).toContain('not a current admin')
 })
+
+test('the panel offers an automated attester only the Attest view, a seat its votes, anyone else a hint', async () => {
+  const { renderToStaticMarkup } = await import('react-dom/server')
+  const { createElement } = await import('react')
+  const { GovPanel } = await import('../src/gov/GovActions')
+  const { default: Actions } = await import('../src/gov/Actions')
+  const gate = {
+    seats,
+    autoAttesters: [appAddress()],
+    ballots: [null, null, null],
+    holds: new Map(),
+    seen: [0n, 0n, 0n],
+    named: { guardian: algosdkKey(seats[0] as string), sequence: 4n, cycle: 0n, holdRounds: 30_900n },
+    raw: new Map(),
+  } as unknown as Parameters<typeof rolesOf>[0]
+  const props = { gate, program: { kind: 'current', hash: '' } as const, round: 100, releases: [] }
+  const as = (address: string | null) => renderToStaticMarkup(createElement(GovPanel, { ...props, address }))
+  const auto = as(appAddress())
+  expect(auto).toContain('automated attester')
+  expect(auto).not.toContain('Approve')
+  expect(auto).not.toContain('Pause')
+  expect(as('A7NMWS3NT3IUDMLVO26ULGXGIIOUQ3ND2TXSER6EBGRZNOBOUIQXHIBGDE')).toContain('holds no seat')
+  const seat = renderToStaticMarkup(
+    createElement(Actions, { ...props, address: seats[1] as string, roles: rolesOf(gate, seats[1] as string) }),
+  )
+  for (const label of ['Your vote', 'Approve', 'Withdraw my vote', 'Other matters', 'Pause installations now'])
+    expect(seat).toContain(label)
+  if (hasMethod('hold')) for (const label of ['Reject', 'Hold', 'Abstain', 'Check in']) expect(seat).toContain(label)
+})
+
+function algosdkKey(a: string): Uint8Array {
+  return (require('algosdk') as typeof import('algosdk')).decodeAddress(a).publicKey
+}

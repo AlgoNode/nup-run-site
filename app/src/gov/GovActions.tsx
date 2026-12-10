@@ -25,7 +25,11 @@ export interface GovActionsProps {
 const Actions = lazy(() => import('./Actions'))
 
 export default function GovActions(props: GovActionsProps) {
-  const { address } = useSession()
+  return <GovPanel {...props} address={useSession().address} />
+}
+
+/** What the connected address may do; exported for tests (no wallet session needed). */
+export function GovPanel({ address, ...props }: GovActionsProps & { address: string | null }) {
   const roles = rolesOf(props.gate, address)
   if (props.program.kind !== 'current') return null
   if (!address)
