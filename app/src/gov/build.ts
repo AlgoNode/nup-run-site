@@ -17,6 +17,7 @@ import {
   num,
   releaseKey,
 } from '../contract'
+import { needed } from '../read/tally'
 import { algod, appAddress, call, group, method, payment, suggested } from '../tx'
 import type { KnownRelease } from './GovActions'
 
@@ -112,8 +113,8 @@ export function tally(slots: (Uint8Array | null)[], b: Uint8Array, countRejects:
   const approvals = slots.filter((s) => same(s, b)).length
   const against = concat([utf8('-'), b])
   const rejects = countRejects && seats >= 5 ? slots.filter((s) => same(s, against)).length : 0
-  const needed = Math.floor(seats / 2) + 1 + rejects
-  return { approvals, rejects, needed, seats, passes: approvals >= needed }
+  const need = needed(seats, rejects)
+  return { approvals, rejects, needed: need, seats, passes: approvals >= need }
 }
 
 export const tallyText = (t: Tally): string =>

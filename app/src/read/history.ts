@@ -4,7 +4,7 @@
 // Loaded lazily (algosdk) after the status has rendered.
 import { sha256 } from '@noble/hashes/sha2.js'
 import algosdk from 'algosdk'
-import { hex, itob } from '../chain'
+import { concat, hex, itob } from '../chain'
 import arc56 from '../generated/Updater.arc56.json'
 import { type DecodedEvent, eventDecoder } from '../tx'
 import type { GateCall } from './source'
@@ -158,12 +158,7 @@ export function describe(method: string, args: Value[]): Part[] {
 export function releaseBallot(abi: Abi, sequence: bigint, target: Uint8Array, manifest: Uint8Array): string {
   const sel = abi.selector('approveRelease')
   if (!sel) return ''
-  const b = new Uint8Array(4 + 8 + 64)
-  b.set(sel)
-  b.set(itob(sequence), 4)
-  b.set(target, 12)
-  b.set(manifest, 44)
-  return hex(sha256(b))
+  return hex(sha256(concat([sel, itob(sequence), target, manifest])))
 }
 
 const decisions = new Set([

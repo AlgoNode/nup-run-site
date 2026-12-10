@@ -183,7 +183,7 @@ export interface RetiNode {
 export function retiNode(gate: number, validator: number, node: number, record: Uint8Array): RetiNode {
   const v = layout.decodeRetiValidator(record, validator)
   if (!v) throw new Error('invalid Réti validator record')
-  if (node < 1 || node > 8) throw new Error('Réti node numbers are 1 to 8')
+  if (!Number.isInteger(node) || node < 1 || node > 8) throw new Error('Réti node numbers are 1 to 8')
   if (record.slice(8, 40).every((b) => b === 0)) throw new Error('Réti validator has no owner')
   const slots = v.nodes[node - 1] as Uint8Array
   const pools = layout

@@ -16,6 +16,9 @@ export interface Tally {
   holds: HoldEntry[]
 }
 
+/** Approvals the gate's majority() needs: more than half the seats plus the rejects, counted with 5 or more seats. */
+export const needed = (seats: number, rejects: number): number => Math.floor(seats / 2) + (seats < 5 ? 0 : rejects) + 1
+
 export function tally(ballots: (Ballot | null)[], ballot: string, holds: HoldEntry[] = []): Tally {
   const approvals: number[] = []
   const rejects: number[] = []
@@ -26,7 +29,7 @@ export function tally(ballots: (Ballot | null)[], ballot: string, holds: HoldEnt
   })
   const seats = ballots.length
   const counted = seats < 5 ? 0 : rejects.length
-  return { approvals, rejects, counted, needed: Math.floor(seats / 2) + counted + 1, holds }
+  return { approvals, rejects, counted, needed: needed(seats, rejects.length), holds }
 }
 
 export type BallotStatus =
