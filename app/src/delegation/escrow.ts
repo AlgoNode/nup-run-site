@@ -137,7 +137,7 @@ export async function fundingIn(
 
 export type Watch =
   | { state: 'settled' }
-  | { state: 'ended'; why: string }
+  | { state: 'ended'; why: string; refund: boolean }
   | { state: 'waiting'; tip: number; balance: number; cursor: number }
   | { state: 'paid'; tip: number; funding: Funding }
   | { state: 'unprovable'; tip: number }
@@ -169,11 +169,10 @@ export async function watch(
   if (record) {
     if (r.kind === 1 && record.length === 1 && record[0] === 0) return { state: 'settled' }
     if (r.kind === 0 && record.length === 105 && record[104] === 1 && tip <= r.expiry) return { state: 'settled' }
-    return { state: 'ended', why: 'this escrow is consumed, revoked or expired' }
+    return { state: 'ended', why: 'this escrow is consumed, revoked or expired', refund: false }
   }
   const settleBy = lastSettleRound(r)
-  if (tip >= settleBy)
-    return { state: 'ended', why: `the settlement window ended; refund to A after round ${settleBy}` }
+  if (tip >= settleBy) return { state: 'ended', why: `the settlement window ended at round ${settleBy}`, refund: true }
   let cursor = Math.max(from, r.start, tip - 1000)
   const acct = await algod.accountInformation(r.escrow).exclude('all').do()
   const balance = Number(acct.amount)

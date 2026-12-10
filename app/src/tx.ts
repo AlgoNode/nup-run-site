@@ -47,7 +47,10 @@ export function call(spec: CallSpec, sp: algosdk.SuggestedParams): algosdk.Trans
   if (!m) throw new Error(`this gate's program has no ${spec.method}`)
   if (m.args.length !== spec.args.length) throw new Error(`${spec.method}: expected ${m.args.length} arguments`)
   const appId = spec.appId ?? cfg.appId
-  const appArgs = [m.getSelector(), ...m.args.map((a, i) => (a.type as algosdk.ABIType).encode(spec.args[i] as algosdk.ABIValue))]
+  const appArgs = [
+    m.getSelector(),
+    ...m.args.map((a, i) => (a.type as algosdk.ABIType).encode(spec.args[i] as algosdk.ABIValue)),
+  ]
   return algosdk.makeApplicationCallTxnFromObject({
     sender: spec.sender,
     appIndex: appId,
@@ -94,12 +97,18 @@ export interface Simulation {
   events: DecodedEvent[]
 }
 
-/** Simulates the group as if signed, against current state. */
-export async function simulate(txns: algosdk.Transaction[]): Promise<Simulation> {
+/** Simulates the group as if signed, against current state. Signatures already held (LogicSig) are used as is. */
+export async function simulate(
+  txns: algosdk.Transaction[],
+  presigned: (Uint8Array | null)[] = [],
+): Promise<Simulation> {
   const req = new algosdk.modelsv2.SimulateRequest({
     txnGroups: [
       new algosdk.modelsv2.SimulateRequestTransactionGroup({
-        txns: txns.map((txn) => new algosdk.SignedTransaction({ txn })),
+        txns: txns.map((txn, i) => {
+          const held = presigned[i]
+          return held ? algosdk.decodeSignedTransaction(held) : new algosdk.SignedTransaction({ txn })
+        }),
       }),
     ],
     allowEmptySignatures: true,
@@ -142,7 +151,10 @@ export function decodeEvent(log: Uint8Array): DecodedEvent | null {
   const e = events.find((x) => x.selector.every((b, i) => log[i] === b))
   if (!e) return null
   const values = e.tuple.decode(log.slice(4)) as algosdk.ABIValue[]
-  return { name: e.name, args: Object.fromEntries(e.args.map((a, i) => [a.name ?? `arg${i}`, values[i] as algosdk.ABIValue])) }
+  return {
+    name: e.name,
+    args: Object.fromEntries(e.args.map((a, i) => [a.name ?? `arg${i}`, values[i] as algosdk.ABIValue])),
+  }
 }
 
 /** goal's unsigned file: each transaction as a msgpack SignedTxn without a signature, concatenated. */

@@ -139,3 +139,19 @@ footer { padding: 1rem 0 1.25rem; }
 .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .field { display: grid; gap: 0.25rem; }
 .field input, .field select, .field textarea { font: inherit; padding: 0.4rem 0.5rem; border-radius: 6px; border: 1px solid var(--nu-border); background: var(--nu-card); color: var(--nu-fg); }
+
+/* Delegation (app, P5) */
+.delegation { display: grid; gap: .75rem; }
+.delegation .btn[aria-pressed="true"] { border-color: var(--nu-accent); color: var(--nu-accent); }
+.step { display: grid; gap: .6rem; padding-top: .75rem; border-top: 1px solid var(--nu-border); }
+.step h3 { margin: 0; font-size: var(--text-body); }
+.addr { overflow-wrap: anywhere; }
+.secret { display: grid; gap: .75rem; justify-items: start; padding: .75rem; border: 1px solid var(--nu-warn); border-radius: 10px; }
+.qr { width: min(18rem, 100%); height: auto; background: #fff; border-radius: 6px; image-rendering: pixelated; }
+.words { display: grid; grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr)); gap: .25rem 1rem; width: 100%; margin: 0; padding-left: 2rem; font-family: var(--font-mono); font-size: var(--text-secondary); }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .75rem; }
+.facts { display: grid; gap: .25rem; margin: 0; }
+.facts > div { display: grid; grid-template-columns: 13rem 1fr; gap: .75rem; }
+.facts dt { color: var(--nu-muted); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 25rem) { .facts > div { grid-template-columns: 1fr; gap: 0; } }

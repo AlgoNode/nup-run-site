@@ -54,7 +54,7 @@ export function TxFlow({
       .then(async (b) => {
         if (!live) return
         setBuilt(b)
-        const s = await simulate(b.txns)
+        const s = await simulate(b.txns, b.presigned)
         if (live) setSim(s)
       })
       .catch((e: unknown) => live && setError(message(e)))
@@ -65,6 +65,7 @@ export function TxFlow({
   }, [build, nonce])
 
   const mine = built ? (built.mine ?? built.txns.map((_, i) => i)) : []
+  const presignedOnly = !!built && mine.length === 0 && built.txns.every((_, i) => built.presigned?.[i])
   const run = (label: string, f: () => Promise<Uint8Array[]>) => {
     if (!built) return
     setBusy(label)
@@ -106,9 +107,21 @@ export function TxFlow({
         </p>
       ) : (
         <div className="actions">
+          {presignedOnly && (
+            // Every member is already signed (LogicSig): nothing for a wallet or a file to sign.
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={!sim?.ok || !!busy}
+              onClick={() => run('Submitting', async () => built.presigned as Uint8Array[])}
+            >
+              Submit
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-primary"
+            hidden={presignedOnly}
             disabled={!sim?.ok || !!busy || !session.signer}
             title={session.signer ? undefined : 'Connect a wallet first'}
             onClick={() =>
@@ -120,12 +133,13 @@ export function TxFlow({
           <button
             type="button"
             className="btn"
+            hidden={presignedOnly}
             disabled={!built || !!busy}
             onClick={() => built && download(`${file}.txn`, exportUnsigned(built.txns))}
           >
             Download unsigned
           </button>
-          <label className="btn">
+          <label className="btn" hidden={presignedOnly}>
             Upload signed
             <input
               type="file"
