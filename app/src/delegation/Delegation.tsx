@@ -89,6 +89,7 @@ export default function Delegation({ owner, onDelegate: report }: DelegationProp
   const [mode, setMode] = useState<Mode>('new')
   const [req, setReq] = useState<Saved | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [target, setTarget] = useState('')
   const open = (m: Mode) => {
     setMode(m)
     setReq(null)
@@ -102,7 +103,15 @@ export default function Delegation({ owner, onDelegate: report }: DelegationProp
         <button type="button" className="btn" aria-pressed={mode === 'new'} onClick={() => open('new')}>
           New delegation
         </button>
-        <button type="button" className="btn" aria-pressed={mode === 'revoke'} onClick={() => open('revoke')}>
+        <button
+          type="button"
+          className="btn"
+          aria-pressed={mode === 'revoke'}
+          onClick={() => {
+            setTarget('')
+            open('revoke')
+          }}
+        >
           Revoke a grant
         </button>
         <label className="btn">
@@ -133,8 +142,17 @@ export default function Delegation({ owner, onDelegate: report }: DelegationProp
       </p>
       {error && <p className="bad">{error}</p>}
       {mode === 'new' && !req && <NewGrant owner={owner} onDelegate={onDelegate} onRequest={setReq} />}
-      {mode === 'revoke' && !req && <Revoke onRequest={setReq} />}
-      {req && <Request req={req} onDelegate={onDelegate} onRevoke={() => open('revoke')} />}
+      {mode === 'revoke' && !req && <Revoke initial={target} onRequest={setReq} />}
+      {req && (
+        <Request
+          req={req}
+          onDelegate={onDelegate}
+          onRevoke={() => {
+            setTarget(req.escrow)
+            open('revoke')
+          }}
+        />
+      )}
     </section>
   )
 }
@@ -370,8 +388,8 @@ function NewGrant({ owner, onDelegate, onRequest }: DelegationProps & { onReques
 }
 
 /** Revoke: a revocation request for a live grant, paid by its owner A (revoke-delegation). */
-function Revoke({ onRequest }: { onRequest: (r: Saved) => void }) {
-  const [grant, setGrant] = useState('')
+function Revoke({ initial, onRequest }: { initial: string; onRequest: (r: Saved) => void }) {
+  const [grant, setGrant] = useState(initial)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const go = async () => {
@@ -438,6 +456,7 @@ function Request({
     let cursor = req.start
     let timer: ReturnType<typeof setTimeout> | undefined
     let e: Escrow | null = null
+    let last: Watch | null = null
     const poll = async () => {
       try {
         if (!e) {
@@ -449,12 +468,14 @@ function Request({
         }
         const w = await watch(algod, req, cursor)
         if (!live) return
-        setState(w)
+        // A found payment stays the same state (the settle flow keeps its build) until it settles or runs late.
+        const same = w.state === 'paid' && last?.state === 'paid' && last.funding.txid === w.funding.txid
+        if (!same) setState(w)
+        last = w
         setError(null)
-        if (w.state === 'waiting') {
-          cursor = w.cursor
-          timer = setTimeout(poll, 4000)
-        }
+        if (w.state === 'waiting') cursor = w.cursor
+        if (w.state === 'paid') cursor = w.funding.round
+        if (w.state === 'waiting' || w.state === 'paid') timer = setTimeout(poll, w.state === 'paid' ? 8000 : 4000)
         if (w.state === 'settled' && !revoke) onDelegate?.(req.delegate)
       } catch (err) {
         if (!live) return

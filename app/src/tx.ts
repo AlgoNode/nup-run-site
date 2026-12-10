@@ -9,7 +9,8 @@ import { cfg } from './config'
 import arc56 from './generated/Updater.arc56.json'
 import { getSession } from './session'
 
-export const algod = new algosdk.Algodv2('', cfg.algod, '')
+// algosdk replaces the URL's port with this argument, so pass it through (a local node on :8080 keeps its port).
+export const algod = new algosdk.Algodv2('', cfg.algod, new URL(cfg.algod).port)
 export const appAddress = (): string => algosdk.getApplicationAddress(cfg.appId).toString()
 
 type MethodJson = ConstructorParameters<typeof algosdk.ABIMethod>[0]
