@@ -76,7 +76,7 @@ export const pqTone = (s: PqStatus): 'good' | 'warn' | 'none' =>
 type M = Map<string, unknown>
 const bytes = (v: unknown): Uint8Array | null => (v instanceof Uint8Array ? v : null)
 
-/** How each sender in `senders` signed its top-level transactions to `appId` in one raw msgpack block (the last one
+/** How each sender in `senders` signed its top-level calls to `appId` (its creation included) in one raw msgpack block (the last one
  * in the block wins). */
 export function blockSignatures(raw: Uint8Array, appId: number, senders: Set<string>): Map<string, Signature> {
   const top = decode(raw, { intMode: IntMode.MIXED, useMap: true }) as M
@@ -88,7 +88,9 @@ export function blockSignatures(raw: Uint8Array, appId: number, senders: Set<str
     const snd = bytes(txn?.get('snd'))
     if (!txn || !snd) continue
     const sender = address(snd)
-    if (!senders.has(sender) || Number(txn.get('apid') ?? 0) !== appId) continue
+    // A call names the app in the transaction; the creating call has 0 there and the new id in its apply data.
+    const app = Number(txn.get('apid') ?? 0) || Number(s.get('apid') ?? 0)
+    if (!senders.has(sender) || app !== appId) continue
     const pq = s.get('pqsig') as M | undefined
     const kind = pq
       ? `pqsig:${new TextDecoder().decode(bytes(pq.get('sch')) ?? new Uint8Array())}`

@@ -1,6 +1,7 @@
 // Governors panel, offline: the status rules and the raw block reader on blocks captured from a 5.1.1 private
 // ledger (dev mode): a payment signed by a native Falcon-1024 account (round 4) and one by an Ed25519 account rekeyed
-// to a Falcon key (round 6). Payments carry no application id, so they are read with appId 0.
+// to a Falcon key (round 6). Payments carry no application id, so they are read with appId 0. Plus the testnet block
+// in which gate 781261064 was created.
 import { describe, expect, test } from 'bun:test'
 import { blockSignatures, pqStatus, pqTone, type Signature } from '../src/validator/governors'
 
@@ -24,6 +25,12 @@ describe('blockSignatures', () => {
     expect(blockSignatures(raw, 0, new Set([REKEYED])).size).toBe(0)
     expect(blockSignatures(raw, 781261064, new Set([NATIVE])).size).toBe(0)
   })
+})
+
+test('the call that created the gate counts: testnet gate 781261064, created by its seat 0 with Ed25519', async () => {
+  const seat0 = 'COOP4HTKFJZCEZBDXCTCQBVIGOQXLBPNMBASVT3MYUCSDRZVYRVHFR6P2E'
+  const s = blockSignatures(await block('testnet-gate-create-70045577.msgp'), 781261064, new Set([seat0]))
+  expect(s.get(seat0)).toEqual({ round: 70045577, kind: 'sig', signer: null })
 })
 
 describe('pqStatus', () => {
