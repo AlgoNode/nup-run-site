@@ -202,3 +202,9 @@ fieldset.field label { display: inline-flex; gap: .35rem; align-items: center; }
 .facts dt { color: var(--nu-muted); }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 25rem) { .facts > div { grid-template-columns: 1fr; gap: 0; } }
+
+/* Governance by version (B081): one collapsible section per Algorand version, open voting first. */
+.version { border-top: 1px solid var(--nu-hair); padding: .35rem 0; }
+.version > summary { cursor: pointer; padding: .45rem 0; font-weight: 600; overflow-wrap: anywhere; }
+.version > summary .hint { font-weight: 400; }
+.version > .history { margin-top: .5rem; }

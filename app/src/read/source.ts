@@ -8,6 +8,7 @@
 import algosdk from 'algosdk'
 import { b64, getJson, HttpError } from '../chain'
 import { cfg } from '../config'
+import { algod } from '../tx'
 
 /** A top-level application call to the gate, as recorded on chain. */
 export interface GateCall {
@@ -29,8 +30,6 @@ export interface ChainSource {
   /** Every call to the gate in rounds [from, to]. */
   scan(from: number, to: number, progress?: (done: number, total: number) => void): Promise<GateCall[]>
 }
-
-const algod = new algosdk.Algodv2('', cfg.algod, '')
 
 /** Reads blocks a few at a time so the free endpoints see a handful of requests in flight. */
 async function blocks(rounds: number[], appId: number, tick?: () => void): Promise<GateCall[]> {

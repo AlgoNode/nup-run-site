@@ -4,11 +4,14 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { hex } from '../src/chain'
 import { ballot, decodeCalendar, decodeGlobal, decodeHoldTable, decodeReleaseBox } from '../src/contract'
+import arc56 from '../src/generated/Updater.arc56.json'
 import { readBoxes } from '../src/read/boxes'
 import { derive, releaseAbi } from '../src/read/history'
 import { readManifest, summarise } from '../src/read/manifest'
 import { blockCalls, IndexerSource, pickSource, TimeTravelSource } from '../src/read/source'
 import { ballotStatus, openProposals, tally } from '../src/read/tally'
+import { byVersion } from '../src/read/versions'
+import { calls } from './calls'
 import gate from './fixtures/testnet-gate-781261064.json'
 import snap from './fixtures/testnet-gate-781261064-history.json'
 import { seatKey, syntheticState } from './state'
@@ -207,4 +210,74 @@ test('state: approve and "-" reject ballots, hold pointers and automated atteste
   expect(s.holds.get(s.seats[1] as string)).toEqual({ target, until: 90_000n })
   // Both ballots stand on the same release: one approval, one reject (ignored at 3 seats).
   expect(tally(s.ballots.map(ballot), hex(hash))).toMatchObject({ approvals: [0], rejects: [1], needed: 2 })
+})
+
+// Gates without release proposals (this one runs 0.5.2) group by the version their hash-checked manifest names, and
+// say so. The live gate has no release votes yet: synthetic approvals and a removal (methods and events every program
+// has, encoded with the staged release's ABI) are added to its recorded history.
+test('old gate: versions fall back to the manifest, unnamed digests to "Unknown version"', async () => {
+  const { event, call, ballot: approve } = calls(arc56 as unknown as Parameters<typeof calls>[0])
+  const recorded = await new TimeTravelSource(781261064).history()
+  const empty = byVersion(derive(recorded, releaseAbi()), await readBoxes(781261064), new Map(), {
+    ballots: [null, null, null],
+    sequence: 1n,
+    round: 70064878,
+  })
+  expect(empty.versions).toEqual([])
+  expect(empty.other.map((i) => i.kind)).toEqual(['create'])
+
+  const seat = (n: number) => decodeGlobal(gate.params as Parameters<typeof decodeGlobal>[0]).seats[n] as string
+  const d = (n: number) => new Uint8Array(32).fill(n)
+  const [t1, m1, t2, m2] = [d(1), d(2), d(3), d(4)]
+  const a1 = approve('approveRelease', 1n, t1, m1)
+  const a2 = approve('approveRelease', 2n, t2, m2)
+  const r1 = approve('removeRelease', 3n, t1)
+  const synthetic = [
+    call(seat(0), 'approveRelease', [1n, t1, m1], [event('Vote', [1n, 0n, a1])], 70_100_000),
+    call(
+      seat(1),
+      'approveRelease',
+      [1n, t1, m1],
+      [event('Vote', [1n, 1n, a1]), event('ReleaseApproved', [1n, t1, m1])],
+      70_100_001,
+    ),
+    call(seat(0), 'approveRelease', [2n, t2, m2], [event('Vote', [2n, 0n, a2])], 70_100_002),
+    call(
+      seat(1),
+      'approveRelease',
+      [2n, t2, m2],
+      [event('Vote', [2n, 1n, a2]), event('ReleaseApproved', [2n, t2, m2])],
+      70_100_003,
+    ),
+    call(seat(0), 'removeRelease', [3n, t1], [event('Vote', [3n, 0n, r1])], 70_100_004),
+    call(
+      seat(1),
+      'removeRelease',
+      [3n, t1],
+      [event('Vote', [3n, 1n, r1]), event('ReleaseRemoved', [3n, t1])],
+      70_100_005,
+    ),
+  ]
+  const model = derive([...recorded, ...synthetic], releaseAbi())
+  const boxes = {
+    ...(await readBoxes(781261064)),
+    releases: [decodeReleaseBox(Uint8Array.from([0x74, ...t2]), Uint8Array.from([...d(9), ...m2]))].filter(
+      (r) => r !== null,
+    ),
+  }
+  // Only m1's manifest is on the mirror.
+  const labels = new Map([[hex(m1), { state: 'ok' as const, version: '4.4.1', platforms: ['linux-amd64-deb'] }]])
+  const { versions, other } = byVersion(model, boxes, labels, {
+    ballots: [null, null, null],
+    sequence: 4n,
+    round: 70_100_006,
+  })
+  expect(versions.map((g) => [g.version, g.source, g.open])).toEqual([
+    ['4.4.1', 'manifest', false],
+    [null, null, false],
+  ])
+  expect(versions[0]?.digests.map((x) => x.state)).toEqual(['removed'])
+  expect(versions[0]?.items.map((i) => i.kind)).toEqual(['decision', 'vote', 'vote', 'decision', 'vote', 'vote'])
+  expect(versions[1]?.digests.map((x) => [x.target, x.state])).toEqual([[hex(t2), 'approved']])
+  expect(other.map((i) => i.kind)).toEqual(['create'])
 })

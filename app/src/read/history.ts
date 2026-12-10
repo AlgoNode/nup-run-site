@@ -1,6 +1,7 @@
 // Governance history: decodes the gate's calls (method by selector from the release's ARC-56, ARC-28 events from
 // the logs) and derives what the view lists: history items, proposals (ballot hash → what it approves), decisions,
-// holds and attestations. Ballots on chain are only hashes, so a proposal's target and manifest come from here.
+// holds, attestations and release proposals (ReleaseProposed: the on-chain version of a manifest). Release lines carry
+// the digest and manifest they are about, so read/versions.ts can group them by version. Ballots on chain are only hashes, so a proposal's target and manifest come from here.
 // Loaded lazily (algosdk) after the status has rendered.
 import { sha256 } from '@noble/hashes/sha2.js'
 import algosdk from 'algosdk'
@@ -82,6 +83,9 @@ export interface HistoryItem {
   sender: string
   kind: string
   parts: Part[]
+  /** The release digest (hex) and manifest the line is about, when it is about a release. */
+  target?: string
+  manifest?: string
 }
 
 export interface Proposal {
@@ -109,10 +113,23 @@ export interface Attestation {
   report: string
 }
 
+/** A ReleaseProposed event: who proposed which version for a manifest and its digests (all hex). */
+export interface ProposedEvent {
+  round: number
+  txid: string
+  by: string
+  automated: boolean
+  version: string
+  manifest: string
+  digests: string[]
+}
+
 export interface Model {
   items: HistoryItem[]
   proposals: Map<string, Proposal>
   attestations: Attestation[]
+  /** Release proposals by manifest (hex), from their ReleaseProposed events. */
+  released: Map<string, ProposedEvent>
   /** Release decisions by target digest (hex): the latest approval. */
   approvals: Map<string, { round: number; txid: string; sequence: bigint; manifest: string }>
   /** Calls whose method the ARC-56 does not know (another program's). */
@@ -127,6 +144,10 @@ const addrs = (v: Value | undefined): Part[] =>
 /** What a vote asks for, from the method and its decoded arguments (the sequence comes first). */
 export function describe(method: string, args: Value[]): Part[] {
   switch (method) {
+    case 'proposeRelease': {
+      const d = args[4] instanceof Uint8Array ? args[4].length / 32 : '?'
+      return [`propose release ${n(args[0])}.${n(args[1])}.${n(args[2])} (${d} digest${d === 1 ? '' : 's'})`]
+    }
     case 'approveRelease':
       return ['approve release ', { target: h(args[1]) }]
     case 'removeRelease':
@@ -180,9 +201,27 @@ export function derive(input: GateCall[], abi: Abi): Model {
     .filter((c) => !seen.has(c.txid) && seen.add(c.txid))
     .sort((a, b) => a.round - b.round)
     .map((c) => decodeCall(c, abi))
-  const model: Model = { items: [], proposals: new Map(), attestations: [], approvals: new Map(), unknown: 0 }
-  const item = (c: DecodedCall, kind: string, parts: Part[]) =>
-    model.items.push({ round: c.round, time: c.time, txid: c.txid, sender: c.sender, kind, parts })
+  const model: Model = {
+    items: [],
+    proposals: new Map(),
+    attestations: [],
+    released: new Map(),
+    approvals: new Map(),
+    unknown: 0,
+  }
+  const item = (c: DecodedCall, kind: string, parts: Part[], about?: { target?: string; manifest?: string }) =>
+    model.items.push({
+      round: c.round,
+      time: c.time,
+      txid: c.txid,
+      sender: c.sender,
+      kind,
+      parts,
+      ...(about?.target && { target: about.target }),
+      ...(about?.manifest && { manifest: about.manifest }),
+    })
+  // Each seat's latest ballot: abstain and withdraw name only the seat, the line belongs to what it voted for.
+  const lastVote = new Map<bigint, Proposal>()
   const proposal = (c: DecodedCall, ballot: string, sequence: bigint, method: string, args: Value[]) => {
     let p = model.proposals.get(ballot)
     if (!p) {
@@ -218,37 +257,51 @@ export function derive(input: GateCall[], abi: Abi): Model {
       continue
     }
     let voted: Proposal | undefined
+    const seatVote = (seat: bigint, sequence: bigint) => {
+      const p = lastVote.get(seat)
+      return p?.sequence === sequence ? p : undefined
+    }
     for (const e of c.events) {
       const v = e.values
       switch (e.name) {
         case 'Vote': {
           voted = proposal(c, h(v[2]), n(v[0]), c.method, c.args)
-          item(c, 'vote', [`Seat ${n(v[1])} voted `, ...voted.parts, ` at sequence ${n(v[0])}`])
+          lastVote.set(n(v[1]), voted)
+          item(c, 'vote', [`Seat ${n(v[1])} voted `, ...voted.parts, ` at sequence ${n(v[0])}`], voted)
           break
         }
         case 'Rejected': {
           const target = v[2] as Uint8Array
           const manifest = v[3] as Uint8Array
           const ballot = releaseBallot(abi, n(v[0]), target, manifest)
-          proposal(c, ballot, n(v[0]), 'approveRelease', [n(v[0]), target, manifest])
-          item(c, 'reject', [`Seat ${n(v[1])} voted reject `, { target: hex(target) }, ` at sequence ${n(v[0])}`])
+          lastVote.set(n(v[1]), proposal(c, ballot, n(v[0]), 'approveRelease', [n(v[0]), target, manifest]))
+          item(c, 'reject', [`Seat ${n(v[1])} voted reject `, { target: hex(target) }, ` at sequence ${n(v[0])}`], {
+            target: hex(target),
+            manifest: hex(manifest),
+          })
           break
         }
         case 'Held':
-          item(c, 'hold', [
-            `Seat ${n(v[0])} held `,
+          item(
+            c,
+            'hold',
+            [`Seat ${n(v[0])} held `, { target: h(v[1]) }, ` until round ${n(v[2]).toLocaleString('en')}`],
             { target: h(v[1]) },
-            ` until round ${n(v[2]).toLocaleString('en')}`,
-          ])
+          )
           break
         case 'HoldEnded':
-          item(c, 'hold-end', [{ addr: String(v[0]) }, ' ended its hold on ', { target: h(v[1]) }])
+          item(c, 'hold-end', [{ addr: String(v[0]) }, ' ended its hold on ', { target: h(v[1]) }], { target: h(v[1]) })
           break
         case 'VoteWithdrawn':
-          item(c, 'withdraw', [`Seat ${n(v[1])} withdrew its vote at sequence ${n(v[0])}`])
+          item(c, 'withdraw', [`Seat ${n(v[1])} withdrew its vote at sequence ${n(v[0])}`], seatVote(n(v[1]), n(v[0])))
           break
         case 'Abstained':
-          item(c, 'abstain', [`Seat ${n(v[1])} abstained at sequence ${n(v[0])} (marked active, ballot kept)`])
+          item(
+            c,
+            'abstain',
+            [`Seat ${n(v[1])} abstained at sequence ${n(v[0])} (marked active, ballot kept)`],
+            seatVote(n(v[1]), n(v[0])),
+          )
           break
         case 'CheckedIn':
           item(c, 'check-in', [`Seat ${n(v[0])} checked in`])
@@ -265,13 +318,43 @@ export function derive(input: GateCall[], abi: Abi): Model {
             report: h(v[5]),
           }
           model.attestations.push(a)
-          item(c, 'attest', [
-            { addr: a.by },
-            a.automated ? ' (automated) attested ' : ' attested ',
-            `${verdictName(a.verdict)} on `,
-            { target: a.target },
-            ` · report ${a.report.slice(0, 8)}…`,
-          ])
+          item(
+            c,
+            'attest',
+            [
+              { addr: a.by },
+              a.automated ? ' (automated) attested ' : ' attested ',
+              `${verdictName(a.verdict)} on `,
+              { target: a.target },
+              ` · report ${a.report.slice(0, 8)}…`,
+            ],
+            a,
+          )
+          break
+        }
+        case 'ReleaseProposed': {
+          const d = v[6] instanceof Uint8Array ? v[6] : new Uint8Array()
+          const p: ProposedEvent = {
+            round: c.round,
+            txid: c.txid,
+            by: String(v[0]),
+            automated: n(v[1]) === 1n,
+            version: `${n(v[2])}.${n(v[3])}.${n(v[4])}`,
+            manifest: h(v[5]),
+            digests: Array.from({ length: d.length / 32 }, (_, i) => hex(d.slice(32 * i, 32 * i + 32))),
+          }
+          model.released.set(p.manifest, p)
+          item(
+            c,
+            'propose',
+            [
+              { addr: p.by },
+              p.automated ? ' (automated attester) proposed ' : ' proposed ',
+              `release ${p.version}: `,
+              ...p.digests.flatMap((t, i): Part[] => [...(i ? [', '] : []), { target: t }]),
+            ],
+            { manifest: p.manifest },
+          )
           break
         }
         case 'Paused':
@@ -281,10 +364,16 @@ export function derive(input: GateCall[], abi: Abi): Model {
           if (decisions.has(e.name)) {
             const seq = e.name === 'Resumed' ? (voted?.sequence ?? 0n) : n(v[0])
             if (voted) voted.decided = { round: c.round, txid: c.txid }
+            const about = e.name === 'ReleaseApproved' ? { target: h(v[1]), manifest: h(v[2]) } : voted
             if (e.name === 'ReleaseApproved')
               model.approvals.set(h(v[1]), { round: c.round, txid: c.txid, sequence: seq, manifest: h(v[2]) })
             if (e.name === 'ReleaseRemoved') model.approvals.delete(h(v[1]))
-            item(c, 'decision', ['Decided: ', ...(voted?.parts ?? [e.name]), ` · sequence ${seq} → ${seq + 1n}`])
+            item(
+              c,
+              'decision',
+              ['Decided: ', ...(voted?.parts ?? [e.name]), ` · sequence ${seq} → ${seq + 1n}`],
+              e.name === 'ReleaseRemoved' ? { target: h(v[1]), manifest: voted?.manifest } : about,
+            )
           }
       }
     }

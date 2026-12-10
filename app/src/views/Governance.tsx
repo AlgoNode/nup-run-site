@@ -1,8 +1,9 @@
-// Governance, public part: status, who governs, open proposals with their tally, approved releases and history.
+// Governance, public part: status, who governs, releases grouped by version (proposals, votes and tally, approvals,
+// attestations), other open proposals and the rest of the history.
 // State and boxes are plain REST reads; history (algosdk, msgpack blocks) loads in its own chunk after the status
 // renders. GovActions (P3) mounts lazily below "Who governs".
 import { hexToBytes } from '@noble/hashes/utils.js'
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, type RefObject, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { type AppParams, application, hex, short, status } from '../chain'
 import { cfg } from '../config'
 import {
@@ -19,18 +20,10 @@ import {
 import type { KnownRelease } from '../gov/GovActions'
 import { type GateBoxes, readBoxes } from '../read/boxes'
 import type { HistoryState, LiveHistory } from '../read/live'
-import { readManifest } from '../read/manifest'
-import {
-  ApprovedReleases,
-  duration,
-  History,
-  type Labels,
-  OpenProposals,
-  type PanelsProps,
-  Parts,
-  TargetLabel,
-} from '../read/Panels'
+import { type Labels, readManifest } from '../read/manifest'
+import { duration, History, OpenProposals, type PanelsProps, Parts, TargetLabel, Versions } from '../read/Panels'
 import { ballotStatus } from '../read/tally'
+import { byVersion } from '../read/versions'
 import { useSession } from '../session'
 
 const GovActions = lazy(() => import('../gov/GovActions'))
@@ -42,7 +35,9 @@ interface Read {
   state: GateState
 }
 
-function useGate(): { read: Read | null; boxes: GateBoxes | null; error: string | null } {
+/** `seen` counts the release proposals the history has read: an automated attester's proposeRelease writes a box but
+ * no global state, so a new one also triggers a box read. */
+function useGate(seen: RefObject<number>): { read: Read | null; boxes: GateBoxes | null; error: string | null } {
   const [read, setRead] = useState<Read | null>(null)
   const [boxes, setBoxes] = useState<GateBoxes | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -57,7 +52,7 @@ function useGate(): { read: Read | null; boxes: GateBoxes | null; error: string 
         setRead({ round: s['last-round'], params: app.params, program, state: decodeGlobal(app.params) })
         setError(null)
         // Every box change (approval, removal, hold, booking) also writes global state: re-read boxes only then.
-        const fingerprint = JSON.stringify(app.params['global-state'] ?? [])
+        const fingerprint = `${seen.current}:${JSON.stringify(app.params['global-state'] ?? [])}`
         if (fingerprint === last) return
         const b = await readBoxes(cfg.appId)
         if (live) setBoxes(b)
@@ -72,7 +67,7 @@ function useGate(): { read: Read | null; boxes: GateBoxes | null; error: string 
       live = false
       clearInterval(t)
     }
-  }, [])
+  }, [seen])
   return { read, boxes, error }
 }
 
@@ -171,24 +166,29 @@ function BallotCell(props: {
 }
 
 export default function Governance() {
-  const { read, boxes, error } = useGate()
+  const proposed = useRef(0)
+  const { read, boxes, error } = useGate(proposed)
   const { address } = useSession()
   const [openedAt, setOpenedAt] = useState<number | null>(null)
   if (read && openedAt === null) setOpenedAt(read.round)
   const { history, scan } = useHistory(openedAt)
   const model = history?.model
+  proposed.current = model?.released.size ?? 0
   const sequence = read ? (num(read.state, 'sequence') ?? 0n) : 0n
 
   const pairs = useMemo(() => {
     const out = new Map<string, string>()
     for (const r of boxes?.releases ?? []) out.set(hex(r.target), hex(r.manifest))
+    for (const p of boxes?.proposals ?? []) for (const t of p.digests) out.set(hex(t), hex(p.manifest))
+    for (const p of model?.released.values() ?? []) for (const t of p.digests) out.set(t, p.manifest)
     for (const p of model?.proposals.values() ?? []) if (p.target && p.manifest) out.set(p.target, p.manifest)
     for (const a of model?.attestations ?? []) if (!out.has(a.target)) out.set(a.target, a.manifest)
     return [...out]
   }, [boxes, model])
   const labels = useManifests(pairs)
 
-  // Releases GovActions can vote on or attest: approved ones (t boxes) and those under vote at this sequence.
+  // Releases GovActions can vote on or attest: approved ones (t boxes), those under vote at this sequence and the
+  // digests listed in release proposals (the only ones a gate with proposeRelease lets a seat approve).
   const releases = useMemo<KnownRelease[]>(() => {
     const label = (t: string) => {
       const m = labels.get(t)
@@ -209,6 +209,10 @@ export default function Governance() {
           approved: false,
           label: label(p.target),
         })
+    for (const p of boxes?.proposals ?? [])
+      for (const t of p.digests)
+        if (!out.some((r) => hex(r.target) === hex(t)))
+          out.push({ target: t, manifest: p.manifest, approved: false, label: label(hex(t)) })
     return out
   }, [boxes, model, labels, sequence])
 
@@ -230,7 +234,8 @@ export default function Governance() {
   const ballots = state.ballots.map(ballot)
   // Calendar rows count booked stake in millionths; 100,000 fills an hour.
   const peak = boxes?.calendar?.reduce((m, h) => Math.max(m, h.reserved), 0) ?? 0
-  const panels: PanelsProps = { seats: state.seats, ballots, sequence, round, boxes, history, labels, onScan: scan }
+  const grouped = byVersion(model ?? null, boxes, labels, { ballots, sequence, round })
+  const panels: PanelsProps = { seats: state.seats, ballots, sequence, round, history, labels, grouped, onScan: scan }
   return (
     <div className="view">
       <div className="view-head">
@@ -360,8 +365,8 @@ export default function Governance() {
       <Suspense fallback={null}>
         <GovActions gate={state} program={program} round={round} releases={releases} />
       </Suspense>
+      <Versions {...panels} />
       <OpenProposals {...panels} />
-      <ApprovedReleases {...panels} />
       <History {...panels} />
     </div>
   )
