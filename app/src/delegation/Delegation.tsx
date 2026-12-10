@@ -469,13 +469,17 @@ function Request({
         const w = await watch(algod, req, cursor)
         if (!live) return
         // A found payment stays the same state (the settle flow keeps its build) until it settles or runs late.
-        const same = w.state === 'paid' && last?.state === 'paid' && last.funding.txid === w.funding.txid
+        const same =
+          (w.state === 'paid' && last?.state === 'paid' && last.funding.txid === w.funding.txid) ||
+          (w.state === 'unprovable' && last?.state === 'unprovable')
         if (!same) setState(w)
         last = w
         setError(null)
         if (w.state === 'waiting') cursor = w.cursor
         if (w.state === 'paid') cursor = w.funding.round
-        if (w.state === 'waiting' || w.state === 'paid') timer = setTimeout(poll, w.state === 'paid' ? 8000 : 4000)
+        // Unprovable stays watched for new blocks until the refund opens.
+        if (w.state === 'unprovable') cursor = w.tip + 1
+        if (w.state !== 'settled' && w.state !== 'ended') timer = setTimeout(poll, w.state === 'waiting' ? 4000 : 8000)
         if (w.state === 'settled' && !revoke) onDelegate?.(req.delegate)
       } catch (err) {
         if (!live) return

@@ -113,7 +113,14 @@ export function TxFlow({
               type="button"
               className="btn btn-primary"
               disabled={!sim?.ok || !!busy}
-              onClick={() => run('Submitting', async () => built.presigned as Uint8Array[])}
+              onClick={() =>
+                // Rebuilt at the click: a LogicSig group's short validity window may have passed since review.
+                run('Submitting', async () => {
+                  const fresh = await build()
+                  setBuilt(fresh)
+                  return fresh.presigned as Uint8Array[]
+                })
+              }
             >
               Submit
             </button>

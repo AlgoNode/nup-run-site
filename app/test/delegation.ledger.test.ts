@@ -1,7 +1,7 @@
 // End to end on a private devMode ledger with the release's delegation registry (lane scratch script ledger.sh,
 // modelled on the release's tests/delegation-registry.sh): generate B, A pays the exact amount, find the payment,
 // settle with the inclusion proof, revoke with a second payment, and refund an unsettled request after its last
-// settlement round. Skipped unless NUP_LEDGER (and its token, registry ID and a throwaway owner key file) are set.
+// settlement round. Skipped unless NUP_LEDGER (and its token, registry ID, data dir and funding account) are set.
 import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 import algosdk from 'algosdk'
@@ -29,6 +29,18 @@ import {
 
 const env = process.env
 const url = env.NUP_LEDGER
+// A in-process test key for owner A, funded by the ledger's genesis wallet through goal (NUP_LEDGER_DATA, _FUNDER).
+function fundedOwner(): algosdk.Account {
+  const owner = algosdk.generateAccount()
+  const p = Bun.spawnSync(
+    ['goal', 'clerk', 'send', '-f', env.NUP_LEDGER_FUNDER as string, '-t', owner.addr.toString(), '-a', '30000000'],
+    {
+      env: { ...env, ALGORAND_DATA: env.NUP_LEDGER_DATA },
+    },
+  )
+  if (p.exitCode !== 0) throw new Error(`funding A failed: ${p.stderr.toString()}`)
+  return owner
+}
 type Saved = DelegationRequest & { escrow: string }
 
 test.skipIf(!url)(
@@ -38,7 +50,7 @@ test.skipIf(!url)(
     const algod = new algosdk.Algodv2(env.NUP_LEDGER_TOKEN as string, `${u.protocol}//${u.hostname}`, u.port)
     const registry = Number(env.NUP_LEDGER_REGISTRY)
     const teal = await Bun.file(join(import.meta.dir, '../src/generated/escrow.teal')).text()
-    const owner = algosdk.mnemonicToSecretKey((await Bun.file(env.NUP_LEDGER_OWNER_WORDS as string).text()).trim())
+    const owner = fundedOwner()
     const a = owner.addr.toString()
     const app = await algod.getApplicationByID(registry).do()
     const version = registryVersion(
@@ -169,7 +181,7 @@ test.skipIf(!url || !env.NUP_RELEASE)(
     const u = new URL(url as string)
     const algod = new algosdk.Algodv2(env.NUP_LEDGER_TOKEN as string, `${u.protocol}//${u.hostname}`, u.port)
     const teal = await Bun.file(join(import.meta.dir, '../src/generated/escrow.teal')).text()
-    const owner = algosdk.mnemonicToSecretKey((await Bun.file(env.NUP_LEDGER_OWNER_WORDS as string).text()).trim())
+    const owner = fundedOwner()
     const a = owner.addr.toString()
     const sp = await algod.getTransactionParams().do()
     const start = Number((await algod.status().do()).lastRound)

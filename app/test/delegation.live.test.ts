@@ -4,7 +4,7 @@
 // unfunded without a real payment (the private-ledger test settles for real).
 import { expect, test } from 'bun:test'
 import { join } from 'node:path'
-import { ownerPayment, prepare, verify, watch } from '../src/delegation/escrow'
+import { fundingIn, ownerPayment, prepare, verify, watch } from '../src/delegation/escrow'
 import { nativeScope, registryVersion } from '../src/delegation/request'
 import { algod, simulate } from '../src/tx'
 
@@ -43,4 +43,16 @@ test.skipIf(!live)(
     expect(s.ok).toBe(true)
   },
   30_000,
+)
+
+test.skipIf(!live)(
+  'testnet: the payset scan decodes 30 real blocks without a false match',
+  async () => {
+    const tip = Number((await algod.status().do()).lastRound)
+    const r = {
+      ...JSON.parse(await Bun.file(join(import.meta.dir, 'fixtures/delegation-v2-grant.json')).text()),
+    }
+    for (let round = tip - 30; round <= tip; round++) expect(await fundingIn(algod, r, round)).toBeNull()
+  },
+  60_000,
 )
