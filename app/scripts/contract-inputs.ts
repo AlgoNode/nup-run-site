@@ -10,14 +10,17 @@ const out = join(import.meta.dir, '..', 'src', 'generated')
 mkdirSync(out, { recursive: true })
 const arc56 = await Bun.file(join(release, 'contract', 'Updater.arc56.json')).json()
 const { name, methods, state, events, structs } = arc56
-// Only the approval program's assertion messages by pc, so a refused simulation can say why (algod reports a pc).
-type Info = { pc: number[]; errorMessage?: string }
-const errors = ((arc56.sourceInfo?.approval?.sourceInfo ?? []) as Info[])
-  .filter((i) => i.errorMessage)
-  .map(({ pc, errorMessage }) => ({ pc, errorMessage }))
+// Only the approval program's error messages by pc, so a refused simulation can name the contract's reason.
+const approval = arc56.sourceInfo?.approval
+const sourceInfo = approval && {
+  approval: {
+    pcOffsetMethod: approval.pcOffsetMethod,
+    sourceInfo: approval.sourceInfo.filter((s: { errorMessage?: string }) => s.errorMessage),
+  },
+}
 await Bun.write(
   join(out, 'Updater.arc56.json'),
-  `${JSON.stringify({ name, methods, state, events, structs, errors })}\n`,
+  `${JSON.stringify({ name, methods, state, events, structs, sourceInfo })}\n`,
 )
 await Bun.write(join(out, 'contract-pins.json'), Bun.file(join(release, 'lib', 'contract-pins.json')))
 // Delegation: the registry pins and the escrow template the CLI compiles (lib/delegation.sh compile_delegation).
