@@ -7,16 +7,17 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 import algosdk from 'algosdk'
+import { type LedgerEnv, ledgerEnv, stageGate } from './ledger/gate'
 
-const dev = process.env.NUP_DEV_RELEASE as string
-const ledger = process.env.NUP_LEDGER as string
-const run = !!(dev && ledger && process.env.NUP_LEDGER_DATA && process.env.NUP_LEDGER_BANK)
+const env = ledgerEnv()
+const dev = env?.dev as string
+const ledger = env?.ledger as string
+const run = !!env
 
 const algod = new algosdk.Algodv2('', ledger ?? 'http://127.0.0.1:1')
 const acct = () => algosdk.generateAccount()
 const seats = [acct(), acct(), acct()]
 const robot = acct()
-const bank = acct()
 const addr = (a: algosdk.Account) => a.addr.toString()
 const d = (n: number) => new Uint8Array(32).fill(n)
 const [T1, T2, T3, M1, M2] = [d(1), d(2), d(3), d(0xa1), d(0xa2)]
@@ -34,8 +35,6 @@ async function send(txns: algosdk.Transaction[], signers: algosdk.Account[]) {
   last = Number(r.confirmedRound)
   return r
 }
-const compile = async (path: string) =>
-  new Uint8Array(Buffer.from((await algod.compile(await Bun.file(path).text()).do()).result, 'base64'))
 async function pay(from: algosdk.Account, to: string, amount: number) {
   const sp = await algod.getTransactionParams().do()
   return algosdk.makePaymentTxnWithSuggestedParamsFromObject({
@@ -61,14 +60,17 @@ async function appCall(who: algosdk.Account, name: string, args: algosdk.ABIValu
     boxes: boxes.map((name) => ({ appIndex: 0, name })),
   })
 }
+// Bundles with flags 0 and one platform bit per digest, signed here (not through the app's builder) so the read path
+// is checked against calls made the way goal makes them (GOVERNANCE.md "Propose a release" step 4).
 async function propose(who: algosdk.Account, v: [number, number, number], manifest: Uint8Array, digests: Uint8Array[]) {
-  const { proposalDeposit } = await import('../src/contract')
+  const { proposalDeposit, proposalKey } = await import('../src/contract')
   const gate = algosdk.getApplicationAddress(appId).toString()
   const bytes = Uint8Array.from(digests.flatMap((x) => [...x]))
+  const masks = Uint8Array.from(digests.flatMap((_, i) => [0, 0, 0, 0, 0, 0, 0, 1 << i]))
   await send(
     [
       await pay(who, gate, proposalDeposit(digests.length)),
-      await appCall(who, 'proposeRelease', [...v.map(BigInt), manifest, bytes], [key('p', manifest)]),
+      await appCall(who, 'proposeRelease', [...v.map(BigInt), manifest, bytes, 0, masks], [proposalKey(manifest, 0)]),
     ],
     [who, who],
   )
@@ -79,8 +81,8 @@ const approve = async (who: algosdk.Account, sequence: bigint, target: Uint8Arra
       await appCall(
         who,
         'approveRelease',
-        [sequence, target, manifest],
-        [key('p', manifest), key('t', target), key('H', target)],
+        [sequence, target, manifest, 0],
+        [Uint8Array.from([...key('p', manifest), 0]), key('t', target), key('H', target)],
       ),
     ],
     [who],
@@ -89,82 +91,17 @@ const approve = async (who: algosdk.Account, sequence: bigint, target: Uint8Arra
 describe.skipIf(!run)('versions on a private ledger', () => {
   beforeAll(async () => {
     arc56 = await Bun.file(join(dev, 'contract', 'Updater.arc56.json')).json()
-    const g = globalThis as Record<string, unknown>
-    g.__NUP__ = { ...(g.__NUP__ as object), algod: ledger, network: 'private' }
-    const p = Bun.spawnSync([
-      `${process.env.HOME}/go/bin/goal`,
-      'clerk',
-      'send',
-      '-d',
-      process.env.NUP_LEDGER_DATA as string,
-      '-f',
-      process.env.NUP_LEDGER_BANK as string,
-      '-t',
-      addr(bank),
-      '-a',
-      '1000000000',
-    ])
-    if (p.exitCode !== 0) throw new Error(`goal clerk send failed: ${p.stderr}`)
-    for (const a of [...seats, robot]) await send([await pay(bank, addr(a), 5_000_000)], [bank])
-    const sp = await algod.getTransactionParams().do()
-    const reg = await send(
-      [
-        algosdk.makeApplicationCreateTxnFromObject({
-          sender: addr(bank),
-          suggestedParams: sp,
-          onComplete: algosdk.OnApplicationComplete.NoOpOC,
-          approvalProgram: await compile(join(dev, 'contract/delegation/approval.teal')),
-          clearProgram: await compile(join(dev, 'contract/delegation/clear.teal')),
-          numGlobalInts: 0,
-          numGlobalByteSlices: 0,
-          numLocalInts: 0,
-          numLocalByteSlices: 0,
-        }),
-      ],
-      [bank],
-    )
-    const registry = Number(reg.applicationIndex)
-    await send([await pay(bank, algosdk.getApplicationAddress(registry).toString(), 100_000)], [bank])
-    const create = new algosdk.ABIMethod(
-      arc56.methods.find((m) => m.name === 'create') as ConstructorParameters<typeof algosdk.ABIMethod>[0],
-    )
-    const types = create.args.map((x) => x.type as algosdk.ABIType)
-    const gate = await send(
-      [
-        algosdk.makeApplicationCreateTxnFromObject({
-          sender: addr(bank),
-          suggestedParams: { ...sp, flatFee: true, fee: 20_000n },
-          onComplete: algosdk.OnApplicationComplete.NoOpOC,
-          approvalProgram: await compile(join(dev, 'contract/approval.teal')),
-          clearProgram: await compile(join(dev, 'contract/clear.teal')),
-          numGlobalInts: 11,
-          numGlobalByteSlices: 41,
-          numLocalInts: 0,
-          numLocalByteSlices: 0,
-          extraPages: 2,
-          foreignApps: [registry],
-          appArgs: [
-            create.getSelector(),
-            ...[seats.map(addr), addr(seats[0] as algosdk.Account), 0, registry].map((v, i) =>
-              (types[i] as algosdk.ABIType).encode(v),
-            ),
-          ],
-        }),
-      ],
-      [bank],
-    )
-    appId = Number(gate.applicationIndex)
-    first = last
-    await send([await pay(bank, algosdk.getApplicationAddress(appId).toString(), 2_000_000)], [bank])
+    first = Number((await algod.status().do()).lastRound)
+    appId = (await stageGate(env as LedgerEnv, seats.map(addr), [...seats, robot].map(addr))).appId
     const [s0, s1, s2] = seats as [algosdk.Account, algosdk.Account, algosdk.Account]
     // Sequence 1: a majority names the automated attester. Sequence 2: 4.4.1 (seat) gets T1 approved.
     // Sequence 3: the attester proposes 4.5.0, one seat approves it (open), one rejects.
-    for (const s of [s0, s1]) await send([await appCall(s, 'setAutoAttesters', [1n, [addr(robot)]])], [s])
+    for (const s of [s0, s1]) await send([await appCall(s, 'setAutoAttesters', [1n, [addr(robot)], 1n])], [s])
     await propose(s0, [4, 4, 1], M1, [T1, T2])
     for (const s of [s0, s1]) await approve(s, 2n, T1, M1)
     await propose(robot, [4, 5, 0], M2, [T3])
     await approve(s2, 3n, T3, M2)
-    await send([await appCall(s1, 'reject', [3n, T3, M2], [key('H', T3)])], [s1])
+    await send([await appCall(s1, 'reject', [3n, T3, M2, 0], [key('H', T3)])], [s1])
   }, 120_000)
 
   test('the grouping reads from the chain: on-chain versions, the automated proposer, approvals and the open ballot', async () => {

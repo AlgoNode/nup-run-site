@@ -106,7 +106,8 @@ test.skipIf(!!process.env.NUP_DEV_RELEASE)(
     expect(node.grants.map((g) => g?.owner)).toEqual([a1, a2])
     const release = chain.releases[0] as NonNullable<(typeof chain.releases)[0]>
     const input = bookingInput(chain, node, { release, expiry: 100, requested: 0n }, 1000)
-    expect(input.deposit).toBe(2500 + 400 * (33 + 200 + 64))
+    // Release tiers: permit (201 + 32·2) and receipt, 5000 + 400·(2·33 + 186 + 96).
+    expect(input.deposit).toBe(5000 + 400 * (2 * 33 + 186 + 96))
     const sp = {
       flatFee: true,
       fee: 0n,
@@ -189,11 +190,11 @@ test.skipIf(!process.env.NUP_DEV_RELEASE)(
         1000,
       )
     expect(() => book(null)).toThrow('release proposal mismatch: the manifest has no release proposal')
-    expect(() => book({ manifest: free.manifest, version: '5.3.0', digests: [new Uint8Array(32)] })).toThrow(
-      'does not list this digest',
-    )
-    expect(hex(book({ manifest: free.manifest, version: '5.3.0', digests: [free.target] }).target)).toBe(
-      hex(free.target),
-    )
+    expect(() =>
+      book({ manifest: free.manifest, flags: 0, version: '5.3.0', digests: [new Uint8Array(32)], masks: [1n] }),
+    ).toThrow('does not list this digest')
+    expect(
+      hex(book({ manifest: free.manifest, flags: 0, version: '5.3.0', digests: [free.target], masks: [1n] }).target),
+    ).toBe(hex(free.target))
   },
 )

@@ -4,9 +4,8 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { hex } from '../src/chain'
 import { ballot, decodeCalendar, decodeGlobal, decodeHoldTable, decodeReleaseBox } from '../src/contract'
-import arc56 from '../src/generated/Updater.arc56.json'
 import { readBoxes } from '../src/read/boxes'
-import { derive, releaseAbi } from '../src/read/history'
+import { derive, makeAbi } from '../src/read/history'
 import { readManifest, summarise } from '../src/read/manifest'
 import { blockCalls, IndexerSource, pickSource, TimeTravelSource } from '../src/read/source'
 import { ballotStatus, openProposals, tally } from '../src/read/tally'
@@ -14,6 +13,7 @@ import { byVersion } from '../src/read/versions'
 import { calls } from './calls'
 import gate from './fixtures/testnet-gate-781261064.json'
 import snap from './fixtures/testnet-gate-781261064-history.json'
+import old052 from './fixtures/updater-0.5.2.arc56.json'
 import { seatKey, syntheticState } from './state'
 
 const realFetch = globalThis.fetch
@@ -80,8 +80,12 @@ test('history source: time travel when /versions answers, the indexer on 403 or 
 })
 
 // The operator's ask: ordinary users see past votes and who governs. On this gate the past is its creation.
-test('past governance on the live gate: created by the guardian with three seats', async () => {
-  const model = derive(await new TimeTravelSource(781261064).history(), releaseAbi())
+// Gate 781261064 runs 0.5.2, retired by 781362887 (0.5.8): the app reads only the current gate, so its history is
+// decoded here with the program's own ABI (test/fixtures/updater-0.5.2.arc56.json, from the nodeup v0.5.2 tag).
+const oldAbi = () => makeAbi(old052)
+
+test('past governance on the old gate: created by the guardian with three seats', async () => {
+  const model = derive(await new TimeTravelSource(781261064).history(), oldAbi())
   expect(model.items).toHaveLength(1)
   const line = model.items[0]?.parts.map((p) => (typeof p === 'string' ? p : 'addr' in p ? p.addr : p.target)).join('')
   expect(line).toBe(
@@ -126,6 +130,16 @@ test('release, hold and calendar boxes', () => {
     approvalId: txid,
     approvalTx: 'AIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBA',
     manifest,
+    flags: null,
+    version: null,
+    mask: null,
+  })
+  // Release tiers (0.5.8): txid ‖ manifest ‖ flags ‖ version (24) ‖ platform mask (8), 97 bytes.
+  const tiers = Uint8Array.from([...txid, ...manifest, 5, ...[5, 1, 1, 0x55].flatMap((n) => [0, 0, 0, 0, 0, 0, 0, n])])
+  expect(decodeReleaseBox(Uint8Array.from([0x74, ...target]), tiers)).toMatchObject({
+    flags: 5,
+    version: '5.1.1',
+    mask: 0x55n,
   })
   expect(decodeReleaseBox(Uint8Array.from([0x48, ...target]), new Uint8Array(64))).toBeNull()
   const entry = (fill: number, until: number) => {
@@ -216,9 +230,9 @@ test('state: approve and "-" reject ballots, hold pointers and automated atteste
 // say so. The live gate has no release votes yet: synthetic approvals and a removal (methods and events every program
 // has, encoded with the staged release's ABI) are added to its recorded history.
 test('old gate: versions fall back to the manifest, unnamed digests to "Unknown version"', async () => {
-  const { event, call, ballot: approve } = calls(arc56 as unknown as Parameters<typeof calls>[0])
+  const { event, call, ballot: approve } = calls(old052 as unknown as Parameters<typeof calls>[0])
   const recorded = await new TimeTravelSource(781261064).history()
-  const empty = byVersion(derive(recorded, releaseAbi()), await readBoxes(781261064), new Map(), {
+  const empty = byVersion(derive(recorded, oldAbi()), await readBoxes(781261064), new Map(), {
     ballots: [null, null, null],
     sequence: 1n,
     round: 70064878,
@@ -258,7 +272,7 @@ test('old gate: versions fall back to the manifest, unnamed digests to "Unknown 
       70_100_005,
     ),
   ]
-  const model = derive([...recorded, ...synthetic], releaseAbi())
+  const model = derive([...recorded, ...synthetic], oldAbi())
   const boxes = {
     ...(await readBoxes(781261064)),
     releases: [decodeReleaseBox(Uint8Array.from([0x74, ...t2]), Uint8Array.from([...d(9), ...m2]))].filter(

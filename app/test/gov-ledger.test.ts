@@ -74,7 +74,7 @@ describe.skipIf(!run)('governor-votes on a private ledger', () => {
 
   test('a majority names the automated attester', async () => {
     for (const [i, s] of seats.slice(0, 3).entries()) {
-      const r = await act(s, { method: 'setAutoAttesters', args: [[addr(attester)]] })
+      const r = await act(s, { method: 'setAutoAttesters', args: [[addr(attester)], 1n] })
       expect(r.sim.failure).toBeUndefined()
       expect(row(r.review, 'Tally after this vote')).toContain(`${i + 1} approve · needs 3 of 5`)
     }
@@ -83,51 +83,73 @@ describe.skipIf(!run)('governor-votes on a private ledger', () => {
     )
   })
 
-  // PR2: approveRelease needs the manifest's proposal. m1 lists t1 (a seat proposes), m2 lists t2 (the attester).
+  // approveRelease needs a bundle (manifest ‖ flags) listing the digest. m1 with flags 0 lists t1 and t3 (a seat
+  // proposes), m2 with flags 2 lists t2 (the attester).
   test('a seat and the automated attester propose; repeats, unlisted digests and wrong deposits are refused', async () => {
     const { readProposals } = await import('../src/read/boxes')
-    const propose = (who: algosdk.Account, manifest: Uint8Array, version: bigint[], ...digests: Uint8Array[]) =>
-      act(who, { method: 'proposeRelease', args: [...version, manifest, bytes.concat(digests)] })
-    const bySeat = await propose(seats[0] as algosdk.Account, m1, [5n, 3n, 0n], t1, t3)
+    const masks = (n: number) => bytes.concat(Array.from({ length: n }, (_, i) => bytes.itob(1 << i)))
+    const propose = (
+      who: algosdk.Account,
+      manifest: Uint8Array,
+      version: bigint[],
+      flags: number,
+      ...digests: Uint8Array[]
+    ) =>
+      act(who, {
+        method: 'proposeRelease',
+        args: [...version, manifest, bytes.concat(digests), flags, masks(digests.length)],
+      })
+    const bySeat = await propose(seats[0] as algosdk.Account, m1, [5n, 3n, 0n], 0, t1, t3)
     expect(bySeat.sim.failure).toBeUndefined()
-    // propose_group: the deposit payment to the gate account, then the call with box p‖manifest.
-    expect(bySeat.review.txns[0]?.payment?.amount).toBe(50_900n)
+    // The deposit payment to the gate account, then the call with box p‖manifest‖flags (GOVERNANCE.md step 4).
+    expect(bySeat.review.txns[0]?.payment?.amount).toBe(57_700n)
     expect(bySeat.review.txns[0]?.payment?.receiver.toString()).toBe(algosdk.getApplicationAddress(appId).toString())
     expect(bySeat.review.txns[1]?.applicationCall?.boxes.map((x) => Buffer.from(x.name).toString('hex'))).toEqual([
-      Buffer.from(contract.proposalKey(m1)).toString('hex'),
+      Buffer.from(contract.proposalKey(m1, 0)).toString('hex'),
     ])
+    expect(bySeat.review.txns[1]?.fee).toBe(2_000n)
     const e = bySeat.sim.events.find((x) => x.name === 'ReleaseProposed')
-    expect([e?.args.field2, e?.args.field3, e?.args.field4, e?.args.field5]).toEqual([0n, 5n, 3n, 0n])
-    const byBot = await propose(attester, m2, [5n, 3n, 1n], t2)
+    expect([e?.args.field2, e?.args.field3, e?.args.field4, e?.args.field5, e?.args.field8]).toEqual([
+      0n,
+      5n,
+      3n,
+      0n,
+      0n,
+    ])
+    const byBot = await propose(attester, m2, [5n, 3n, 1n], 2, t2)
     expect(byBot.sim.failure).toBeUndefined()
-    expect(byBot.review.txns[0]?.payment?.amount).toBe(38_100n)
+    expect(byBot.review.txns[0]?.payment?.amount).toBe(41_700n)
     expect(byBot.sim.events.find((x) => x.name === 'ReleaseProposed')?.args.field2).toBe(1n)
     // The version on chain is the proposal's, read back from the p boxes.
     expect((await readProposals(appId)).map((p) => [p.version, p.digests.length])).toEqual([
       ['5.3.1', 1],
       ['5.3.0', 2],
     ])
-    const again = await propose(seats[1] as algosdk.Account, m1, [5n, 3n, 0n], t1)
+    const again = await propose(seats[1] as algosdk.Account, m1, [5n, 3n, 0n], 0, t1)
     expect(again.review.refusal).toContain('manifest already proposed')
     expect(again.review.blocking).toBe(true)
     expect(again.sim.failure).toContain('manifest already proposed')
-    const unlisted = await act(seats[0] as algosdk.Account, { method: 'approveRelease', args: [t2, m1] })
+    // The attester cannot propose a binary-only bundle (the gate's words).
+    const binaryOnly = await propose(attester, m2, [5n, 3n, 1n], 5, t2)
+    expect(binaryOnly.review.refusal).toBe('binary-only needs a critical flag and an admin seat')
+    expect(binaryOnly.sim.failure).toContain('binary-only needs a critical flag and an admin seat')
+    const unlisted = await act(seats[0] as algosdk.Account, { method: 'approveRelease', args: [t2, m1, 0] })
     expect(unlisted.review.refusal).toContain('release not proposed')
     expect(unlisted.sim.failure).toContain('release not proposed')
     // A wrong deposit: the app's group with the payment one microAlgo short.
     const m5 = digest(5)
     const wrong = await b.build(
-      { method: 'proposeRelease', args: [5n, 3n, 2n, m5, t1] },
+      { method: 'proposeRelease', args: [5n, 3n, 2n, m5, t1, 0, masks(1)] },
       addr(seats[0] as algosdk.Account),
     )
     const sp = await tx.suggested()
     const call = tx.call(
       {
         method: 'proposeRelease',
-        args: [5n, 3n, 2n, m5, t1],
+        args: [5n, 3n, 2n, m5, t1, 0, masks(1)],
         sender: addr(seats[0] as algosdk.Account),
-        boxes: [contract.proposalKey(m5)],
-        fee: 20_000,
+        boxes: [contract.proposalKey(m5, 0)],
+        fee: 2_000,
       },
       sp,
     )
@@ -152,30 +174,30 @@ describe.skipIf(!run)('governor-votes on a private ledger', () => {
       algosdk.Account,
     ]
     const seq = (await b.readLive()).sequence
-    const first = await act(s0, { method: 'approveRelease', args: [t1, m1] })
-    // CLI parity (method_refs): approveRelease references t<target>, H<target> and p<manifest>, with 20 minimum fees.
+    const first = await act(s0, { method: 'approveRelease', args: [t1, m1, 0] })
+    // GOVERNANCE.md "Approve a release" step 3: t<target>, H<target> and p<manifest‖flags>, with 20 minimum fees.
     expect(first.review.txns[0]?.applicationCall?.boxes.map((x) => Buffer.from(x.name).toString('hex'))).toEqual([
       Buffer.from(contract.releaseKey(t1)).toString('hex'),
       Buffer.from(contract.holdKey(t1)).toString('hex'),
-      Buffer.from(contract.proposalKey(m1)).toString('hex'),
+      Buffer.from(contract.proposalKey(m1, 0)).toString('hex'),
     ])
-    expect(row(first.review, 'Release proposal')).toBe(
-      'version 5.3.0 · one vote approves one binary · 0 of 2 digests approved, 2 open',
+    expect(row(first.review, 'Release bundle')).toBe(
+      'version 5.3.0 · flags 0 (no flags) · one vote approves one binary · 0 of 2 digests approved, 2 open',
     )
     expect(first.review.txns[0]?.fee).toBe(20_000n)
-    await act(s1, { method: 'approveRelease', args: [t1, m1] })
-    const rej = await act(s4, { method: 'reject', args: [t1, m1] })
+    await act(s1, { method: 'approveRelease', args: [t1, m1, 0] })
+    const rej = await act(s4, { method: 'reject', args: [t1, m1, 0] })
     // CLI parity (tests/governance.sh method_refs): reject references H<target>; its slot is "-" ‖ release ballot.
     expect(rej.review.txns[0]?.applicationCall?.boxes.map((x) => Buffer.from(x.name).toString('hex'))).toEqual([
       Buffer.from(contract.holdKey(t1)).toString('hex'),
     ])
-    const ballot = b.releaseBallot(seq, t1, m1)
+    const ballot = b.releaseBallot(seq, t1, m1, 0)
     expect(await global(vKey(4))).toEqual(bytes.concat([bytes.utf8('-'), ballot]))
     expect(await global(vKey(0))).toEqual(ballot)
-    const third = await act(s2, { method: 'approveRelease', args: [t1, m1] })
+    const third = await act(s2, { method: 'approveRelease', args: [t1, m1, 0] })
     expect(row(third.review, 'Tally after this vote')).toBe('3 approve · 1 reject · needs 4 of 5')
     expect((await b.readLive()).sequence).toBe(seq)
-    const fourth = await act(s3, { method: 'approveRelease', args: [t1, m1] })
+    const fourth = await act(s3, { method: 'approveRelease', args: [t1, m1, 0] })
     expect(row(fourth.review, 'Tally after this vote')).toContain('this vote decides')
     expect(fourth.sim.events.map((e) => e.name)).toContain('ReleaseApproved')
     expect((await b.readLive()).sequence).toBe(seq + 1n)
@@ -184,9 +206,9 @@ describe.skipIf(!run)('governor-votes on a private ledger', () => {
     const { liveSource } = await import('../src/validator/source')
     const chain = await readChain(liveSource(ledger), appId)
     expect(chain.gate.proposals).toBe(true)
-    expect(chain.releases.map((r) => [Buffer.from(r.target).toString('hex'), r.proposal?.version])).toEqual([
-      [Buffer.from(t1).toString('hex'), '5.3.0'],
-    ])
+    expect(
+      chain.releases.map((r) => [Buffer.from(r.target).toString('hex'), r.proposal?.version, r.flags, r.mask]),
+    ).toEqual([[Buffer.from(t1).toString('hex'), '5.3.0', 0, 1n]])
   })
 
   test('a hold refuses others, the holder’s approve ends it, abstain keeps an approve', async () => {
@@ -196,23 +218,26 @@ describe.skipIf(!run)('governor-votes on a private ledger', () => {
       algosdk.Account,
       algosdk.Account,
     ]
-    const hold = await act(s1, { method: 'hold', args: [t2], release: { target: t2, manifest: m2 } })
+    // A first hold pays the hold table and the binary's early record, which it blocks for good.
+    const hold = await act(s1, { method: 'hold', args: [t2], release: { target: t2, manifest: m2, flags: 2 } })
     expect(hold.sim.failure).toBeUndefined()
-    expect(hold.review.txns[0]?.payment?.amount).toBe(31_700n)
+    expect(hold.review.txns[0]?.payment?.amount).toBe(31_700n + 32_900n)
     expect(hold.review.txns[1]?.applicationCall?.boxes.map((x) => Buffer.from(x.name).toString('hex'))).toEqual([
       Buffer.from(contract.holdKey(t2)).toString('hex'),
+      Buffer.from(contract.earlyKey(t2)).toString('hex'),
     ])
-    const blocked = await act(s0, { method: 'approveRelease', args: [t2, m2] })
+    expect(hold.sim.events.map((e) => e.name)).toEqual(['EarlyBlocked', 'Held'])
+    const blocked = await act(s0, { method: 'approveRelease', args: [t2, m2, 2] })
     expect(blocked.review.refusal).toContain('release on hold')
     expect(blocked.sim.failure).toContain('release on hold')
-    const own = await act(s1, { method: 'approveRelease', args: [t2, m2] })
+    const own = await act(s1, { method: 'approveRelease', args: [t2, m2, 2] })
     expect(row(own.review, 'Ends your hold')).toContain('counts at once')
     expect(own.sim.events.map((e) => e.name)).toEqual(['HoldEnded', 'Vote'])
-    const ok = await act(s0, { method: 'approveRelease', args: [t2, m2] })
+    const ok = await act(s0, { method: 'approveRelease', args: [t2, m2, 2] })
     expect(ok.review.refusal).toBeUndefined()
     expect(ok.sim.failure).toBeUndefined()
     const before = await global(vKey(0))
-    const abstain = await act(s0, { method: 'abstain', args: [], release: { target: t2, manifest: m2 } })
+    const abstain = await act(s0, { method: 'abstain', args: [], release: { target: t2, manifest: m2, flags: 2 } })
     expect(abstain.sim.events.map((e) => e.name)).toEqual(['Abstained'])
     expect(await global(vKey(0))).toEqual(before as Uint8Array)
     expect(row(abstain.review, 'Tally after this vote')).toBe('2 approve · needs 3 of 5')
@@ -220,12 +245,12 @@ describe.skipIf(!run)('governor-votes on a private ledger', () => {
     const second = await act(s2, { method: 'hold', args: [t2] })
     expect(second.review.txns[0]?.payment?.amount).toBe(16_000n)
     expect(second.sim.failure).toBeUndefined()
-    expect((await act(s3, { method: 'approveRelease', args: [t2, m2] })).sim.failure).toContain('release on hold')
+    expect((await act(s3, { method: 'approveRelease', args: [t2, m2, 2] })).sim.failure).toContain('release on hold')
     const again = await act(s1, { method: 'hold', args: [t2] })
     expect(again.review.refusal).toContain('hold already used')
     expect(again.sim.failure).toContain('hold already used')
     // A vote about another release ends the running hold: the call references both hold tables.
-    const reject = await act(s2, { method: 'reject', args: [t1, m1] })
+    const reject = await act(s2, { method: 'reject', args: [t1, m1, 0] })
     expect(reject.review.txns[0]?.applicationCall?.boxes.map((x) => Buffer.from(x.name).toString('hex'))).toEqual([
       Buffer.from(contract.holdKey(t1)).toString('hex'),
       Buffer.from(contract.holdKey(t2)).toString('hex'),
@@ -234,7 +259,7 @@ describe.skipIf(!run)('governor-votes on a private ledger', () => {
     expect(reject.sim.events.map((e) => e.name)).toEqual(['HoldEnded', 'Rejected'])
     // Withdraw with a running hold references its table only.
     const s3hold = await act(s3, { method: 'hold', args: [t1] })
-    expect(s3hold.review.txns[0]?.payment?.amount).toBe(31_700n)
+    expect(s3hold.review.txns[0]?.payment?.amount).toBe(31_700n + 32_900n)
     const withdraw = await act(s3, { method: 'withdrawVote', args: [] })
     expect(withdraw.review.txns[0]?.applicationCall?.boxes.map((x) => Buffer.from(x.name).toString('hex'))).toEqual([
       Buffer.from(contract.holdKey(t1)).toString('hex'),
@@ -272,7 +297,14 @@ describe.skipIf(!run)('governor-votes on a private ledger', () => {
 
   test('an automated attester can attest and every other call is refused', async () => {
     const report = digest(9)
-    const r = await act(attester, { method: 'attestRelease', args: [t1, m1, 1, report] })
+    // An automated vouch reads the bundle and the early record; t1's record is blocked (seat 3's hold), so the vouch is
+    // recorded and ignored.
+    const r = await act(attester, { method: 'attestRelease', args: [t1, m1, 0, 1, report] })
+    expect(r.review.txns.at(-1)?.applicationCall?.boxes.map((x) => Buffer.from(x.name).toString('hex'))).toEqual([
+      Buffer.from(contract.proposalKey(m1, 0)).toString('hex'),
+      Buffer.from(contract.earlyKey(t1)).toString('hex'),
+    ])
+    expect(row(r.review, 'Early path')).toContain('already closed for good')
     expect(r.sim.failure).toBeUndefined()
     const e = r.sim.events[0]
     expect(e?.name).toBe('Attested')
@@ -283,8 +315,8 @@ describe.skipIf(!run)('governor-votes on a private ledger', () => {
       { method: 'pause', args: [] },
       { method: 'withdrawVote', args: [] },
       { method: 'hold', args: [t1] },
-      { method: 'approveRelease', args: [t1, m1] },
-      { method: 'reject', args: [t1, m1] },
+      { method: 'approveRelease', args: [t1, m1, 0] },
+      { method: 'reject', args: [t1, m1, 0] },
       { method: 'setHoldRounds', args: [1300n] },
     ])
       expect((await act(attester, a)).sim.failure).toContain('not a current admin')

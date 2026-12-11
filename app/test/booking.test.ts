@@ -1,13 +1,15 @@
 // The operator's ask for the Validator panel: "approve/schedule upgrade, cancel". Here: the booking group the SPA
-// builds from chain state is byte-identical to what `updater.sh booking-request` (NodeUp 0.5.6) wrote for the same
+// builds from chain state is byte-identical to what `updater.sh booking-request` (NodeUp 0.5.8) wrote for the same
 // node, release, expiry and window. The fixtures were captured on a private dev-mode ledger running the release's
 // gate, delegation registry and Réti test registry (tests/delegation-registry.sh with TEST_UNSIGNED_BOOKING=1): the
 // CLI's unsigned file next to every app and box it read. goal adds a random 8-byte note to each transaction; the
 // test passes the CLI's notes in, so every other byte (fields, fee, references, access-list order, group ID) must
-// match.
+// match. Recaptured for 0.5.8 (release-tiers gate) with a dump hook in a scratch copy of the release's
+// tests/unsigned-booking.sh, called just before the CLI's file is signed.
 import { expect, test } from 'bun:test'
 import algosdk from 'algosdk'
 import { b64 } from '../src/chain'
+import { earlyKey, releaseKey } from '../src/contract'
 import { exportUnsigned, splitFile } from '../src/tx'
 import { bookingGroup, bookingInput, cancelGroup, cancelInput, Refusal } from '../src/validator/build'
 import { type Chain, findNodes, readChain } from '../src/validator/find'
@@ -73,11 +75,15 @@ async function build(kind: string, query: string, requested: bigint) {
   return { f, chain, node, input, file: exportUnsigned(bookingGroup(input, f.sp, notes)) }
 }
 
-test('native first booking matches the CLI file byte for byte (deposit, bookNative, access list)', async () => {
+test('native first booking matches the CLI file byte for byte (no deposit after the opt-in, bookNative, mode 0)', async () => {
   const { f, node, input, file } = await build('native', env.owner as string, 0n)
   expect(node.scopeOk).toBe(true)
-  expect(input.deposit).toBe(permitDeposit('native', 1))
-  expect(input.deposit).toBe(108_500)
+  // The release's suite opts in with set-level first, which pays the level record, permit and receipt
+  // (2500+400·(33+233) + 2500+400·(34+16) = 131,400); the receipt stays, so the first manual booking pays nothing.
+  expect(permitDeposit('native', 1)).toBe(131_400)
+  expect(node.level?.level).toBe(1) // set-level --level critical
+  expect(input.deposit).toBe(0)
+  expect(input.mode).toBe(0)
   expect(Buffer.from(file).toString('hex')).toBe(Buffer.from(f.cli).toString('hex'))
 })
 
@@ -87,11 +93,13 @@ test('priority replacement reuses the permit (no deposit) and matches the CLI fi
   expect(Buffer.from(file).toString('hex')).toBe(Buffer.from(f.cli).toString('hex'))
 })
 
-test('Réti first booking matches the CLI file (124,500 deposit, bookReti, registry resources)', async () => {
+test('Réti first booking matches the CLI file (141,000 deposit, bookReti, registry resources)', async () => {
   const { f, node, input, file } = await build('reti', '1', 0n)
   expect(node.reti?.node).toBe(1)
   expect(node.reti?.owner).toBe(env.owner as string)
-  expect(input.deposit).toBe(124_500)
+  // The CLI's display: "Permit deposit 141000 microAlgos" = 2500+400·(17+289) + 2500+400·(18+16).
+  expect(input.deposit).toBe(141_000)
+  expect(input.deposit).toBe(permitDeposit('reti', 1))
   expect(Buffer.from(file).toString('hex')).toBe(Buffer.from(f.cli).toString('hex'))
 })
 
@@ -110,6 +118,44 @@ test('refuses an unapproved release, an expiry beyond 60,000 rounds or past a gr
   const held = { ...release, heldBy: [{ holder: env.owner as string, until: 99n }] }
   expect(() => bookingInput(chain, node, { release: held, expiry: 800, requested: 0n }, 1000)).toThrow('on hold')
   expect(() => bookingInput(chain, node, { release, expiry: 1_000_000, requested: 0n }, 1000)).toThrow()
+})
+
+// Release tiers (0.5.8): bookNative/bookReti take a mode. 0 for an approved release, 1 for a release open early (no
+// approval yet; the call references e‖target), 2 for an approved binary-only release, only with the delegate's
+// acknowledgement (GOVERNANCE.md, "Binary-only releases").
+test('booking modes: early needs an open record, binary-only needs the acknowledgement', async () => {
+  const f = await fixture('native')
+  const chain = await readChain(f.src, Number(env.gate))
+  const [node] = await findNodes(f.src, chain, env.owner as string)
+  const release = chain.releases[0]
+  if (!node || !release) throw new Error('no node or release')
+  expect(chain.gate.tiers).toBe(true)
+  expect([release.flags, release.version, release.early]).toEqual([0, '5.1.1', undefined])
+  expect(bookingInput(chain, node, { release, expiry: 800, requested: 0n }, 1000).mode).toBe(0)
+  const binaryOnly = { ...release, flags: 5 }
+  const both = { ...chain, releases: [binaryOnly] }
+  expect(() => bookingInput(both, node, { release: binaryOnly, expiry: 800, requested: 0n }, 1000)).toThrow(
+    'binary-only release needs acknowledgement',
+  )
+  const ack = bookingInput(both, node, { release: binaryOnly, expiry: 800, requested: 0n, acknowledged: true }, 1000)
+  expect(ack.mode).toBe(2)
+  const app = bookingGroup(ack, f.sp).at(-1) as algosdk.Transaction
+  expect(Array.from(app.applicationCall?.appArgs.at(-1) as Uint8Array)).toEqual([2])
+  const zero = new Uint8Array(32)
+  const closed = { ...release, approvalId: zero, early: { kind: 'closed' as const, vouches: 0, needed: 1 } }
+  expect(() => bookingInput(chain, node, { release: closed, expiry: 800, requested: 0n }, 1000)).toThrow(
+    'release not open early',
+  )
+  const open = { ...closed, early: { kind: 'open' as const, vouches: 1, needed: 1 } }
+  const early = bookingInput(chain, node, { release: open, expiry: 800, requested: 0n }, 1000)
+  expect(early.mode).toBe(1)
+  const call = bookingGroup(early, f.sp).at(-1) as algosdk.Transaction
+  expect(Array.from(call.applicationCall?.appArgs.at(-1) as Uint8Array)).toEqual([1])
+  const refs = (call.applicationCall?.access ?? []).flatMap((r) =>
+    r.box ? [Buffer.from(r.box.name).toString('hex')] : [],
+  )
+  const hexOf = (b: Uint8Array) => Buffer.from(b).toString('hex')
+  expect(refs.slice(-2)).toEqual([hexOf(earlyKey(release.target)), hexOf(releaseKey(release.target))])
 })
 
 test('cancel: B with grants, a member alone with empty grants, Réti owner with the permit grant', async () => {
@@ -177,6 +223,9 @@ test.skipIf(process.env.NUP_LIVE !== '1')(
       target: new Uint8Array(32).fill(7),
       approvalId: new Uint8Array(32),
       manifest: new Uint8Array(32),
+      flags: 0,
+      version: '5.1.1',
+      mask: 1n,
       heldBy: [],
     }
     expect(() =>

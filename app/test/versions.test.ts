@@ -1,20 +1,19 @@
-// Voting grouped by version on a gate with release proposals, from calls and boxes built with the next contract's
-// ARC-56 (NUP_DEV_RELEASE, skipped when unset). The operator's ask: "the nup.run governance site should group voting
+// Voting grouped by version on a gate with release bundles, from calls and boxes built with the release's ARC-56
+// (NodeUp 0.5.8, src/generated). The operator's ask: "the nup.run governance site should group voting
 // sessions (current and historical) by version", and "the version should be on chain".
 import { expect, test } from 'bun:test'
 import algosdk from 'algosdk'
 import { concat, hex, utf8 } from '../src/chain'
 import { type Ballot, decodeProposal, decodeReleaseBox } from '../src/contract'
+import arc from '../src/generated/Updater.arc56.json'
 import type { GateBoxes } from '../src/read/boxes'
 import { derive, makeAbi } from '../src/read/history'
 import type { Labels } from '../src/read/manifest'
 import { byVersion } from '../src/read/versions'
 import { calls, itob } from './calls'
 
-const dir = process.env.NUP_DEV_RELEASE
-const arc = dir ? await Bun.file(`${dir}/contract/Updater.arc56.json`).json() : null
-const t = dir ? test : test.skip
-const { event, call, ballot } = calls(arc)
+const t = test
+const { event, call, ballot } = calls(arc as unknown as Parameters<typeof calls>[0])
 const seats = Array.from({ length: 5 }, (_, i) => algosdk.encodeAddress(new Uint8Array(32).fill(i + 1)))
 const robot = algosdk.encodeAddress(new Uint8Array(32).fill(9))
 const d = (n: number) => new Uint8Array(32).fill(n)
@@ -22,20 +21,24 @@ const [T1, T2, T3, T4] = [d(0x11), d(0x12), d(0x13), d(0x14)]
 const [M1, M2, M3, M4] = [d(0xa1), d(0xa2), d(0xa3), d(0xa4)]
 const R = d(0xcc)
 
-const box = (manifest: Uint8Array, v: [number, number, number], digests: Uint8Array[]) =>
-  decodeProposal(concat([utf8('p'), manifest]), concat([...v.map((x) => itob(BigInt(x))), ...digests]))
-const proposed = (by: string, auto: number, v: [number, number, number], m: Uint8Array, ds: Uint8Array[]) =>
+const masksOf = (ds: Uint8Array[]) => concat(ds.map((_, i) => itob(1n << BigInt(i))))
+const box = (manifest: Uint8Array, v: [number, number, number], digests: Uint8Array[], flags = 0) =>
+  decodeProposal(
+    concat([utf8('p'), manifest, Uint8Array.of(flags)]),
+    concat([...v.map((x) => itob(BigInt(x))), ...digests, masksOf(digests)]),
+  )
+const proposed = (by: string, auto: number, v: [number, number, number], m: Uint8Array, ds: Uint8Array[], flags = 0) =>
   call(
     by,
     'proposeRelease',
-    [...v.map(BigInt), m, concat(ds)],
-    [event('ReleaseProposed', [by, auto, ...v, m, concat(ds)])],
+    [...v.map(BigInt), m, concat(ds), flags, masksOf(ds)],
+    [event('ReleaseProposed', [by, auto, ...v, m, concat(ds), flags, masksOf(ds)])],
   )
 
 t('release proposals group the voting sessions by their on-chain version, open ones first', () => {
   const s = seats as [string, string, string, string, string]
-  const a1 = ballot('approveRelease', 1n, T1, M1)
-  const a3 = ballot('approveRelease', 2n, T3, M3)
+  const a1 = ballot('approveRelease', 1n, T1, M1, Uint8Array.of(0))
+  const a3 = ballot('approveRelease', 2n, T3, M3, Uint8Array.of(0))
   const growth = ballot('setGrowthReserve', 2n, itob(800n))
   const history = [
     proposed(s[0], 0, [4, 3, 0], M4, [T4]),
@@ -44,14 +47,14 @@ t('release proposals group the voting sessions by their on-chain version, open o
       call(
         s[i] as string,
         'approveRelease',
-        [1n, T1, M1],
-        [event('Vote', [1n, i, a1]), ...(i === 2 ? [event('ReleaseApproved', [1n, T1, M1])] : [])],
+        [1n, T1, M1, 0],
+        [event('Vote', [1n, i, a1]), ...(i === 2 ? [event('ReleaseApproved', [1n, T1, M1, 0])] : [])],
       ),
     ),
     proposed(robot, 1, [4, 5, 0], M3, [T3]),
-    call(s[0], 'approveRelease', [2n, T3, M3], [event('Vote', [2n, 0n, a3])]),
-    call(s[1], 'reject', [2n, T3, M3], [event('Rejected', [2n, 1n, T3, M3])]),
-    call(robot, 'attestRelease', [T3, M3, 1, R], [event('Attested', [robot, 1n, T3, M3, 1, R])]),
+    call(s[0], 'approveRelease', [2n, T3, M3, 0], [event('Vote', [2n, 0n, a3])]),
+    call(s[1], 'reject', [2n, T3, M3, 0], [event('Rejected', [2n, 1n, T3, M3, 0])]),
+    call(robot, 'attestRelease', [T3, M3, 0, 1, R], [event('Attested', [robot, 1n, T3, M3, 1, R])]),
     call(s[3], 'setGrowthReserve', [2n, 800n], [event('Vote', [2n, 3n, growth])]),
     call(s[4], 'checkIn', [], [event('CheckedIn', [4n])]),
   ]
@@ -68,6 +71,7 @@ t('release proposals group the voting sessions by their on-chain version, open o
     ].filter((p) => p !== null),
     holds: new Map(),
     calendar: null,
+    early: new Map(),
   }
   // The mirror's manifest for M3 claims another version: the on-chain one wins.
   const labels: Labels = new Map([[hex(M3), { state: 'ok', version: '9.9.9', platforms: ['linux-amd64-deb'] }]])
@@ -93,7 +97,7 @@ t('release proposals group the voting sessions by their on-chain version, open o
     (typeof versions)[0],
     (typeof versions)[0],
   ]
-  expect(v460.proposals).toEqual([{ manifest: hex(M2), digests: [hex(d(0x15))] }])
+  expect(v460.proposals).toEqual([{ manifest: hex(M2), flags: 0, digests: [hex(d(0x15))], masks: [1n] }])
   expect(v460.digests.map((x) => x.state)).toEqual(['awaiting'])
   expect(v450.proposals[0]).toMatchObject({ by: robot, automated: true, manifest: hex(M3) })
   expect(v450.digests[0]).toMatchObject({ target: hex(T3), state: 'open' })
@@ -112,11 +116,11 @@ t('release proposals group the voting sessions by their on-chain version, open o
 })
 
 t('rejects that leave too few seats mark the ballot rejected', () => {
-  const a = ballot('approveRelease', 1n, T1, M1)
+  const a = ballot('approveRelease', 1n, T1, M1, Uint8Array.of(0))
   const model = derive(
     [
       proposed(seats[0] as string, 0, [5, 0, 0], M1, [T1]),
-      call(seats[0] as string, 'approveRelease', [1n, T1, M1], [event('Vote', [1n, 0n, a])]),
+      call(seats[0] as string, 'approveRelease', [1n, T1, M1, 0], [event('Vote', [1n, 0n, a])]),
     ],
     makeAbi(arc),
   )
@@ -130,4 +134,35 @@ t('rejects that leave too few seats mark the ballot rejected', () => {
   const g = byVersion(model, null, new Map(), { ballots, sequence: 1n, round: 1 }).versions[0]
   expect(g).toMatchObject({ version: '5.0.0', source: 'chain', open: true })
   expect(g?.digests[0]?.state).toBe('rejected')
+})
+
+test('one manifest, two bundles: each flags value is its own proposal, and a vote counts only for its bundle', () => {
+  const s = seats as [string, string, string, string, string]
+  const crit = ballot('approveRelease', 1n, T1, M1, Uint8Array.of(3))
+  const plain = ballot('approveRelease', 1n, T1, M1, Uint8Array.of(0))
+  expect(hex(crit)).not.toBe(hex(plain))
+  const model = derive(
+    [
+      proposed(s[0], 0, [5, 1, 1], M1, [T1, T2], 0),
+      proposed(s[1], 0, [5, 1, 1], M1, [T1, T2], 3),
+      call(s[0], 'approveRelease', [1n, T1, M1, 3], [event('Vote', [1n, 0n, crit])]),
+    ],
+    makeAbi(arc),
+  )
+  const boxes: GateBoxes = {
+    releases: [],
+    proposals: [box(M1, [5, 1, 1], [T1, T2], 0), box(M1, [5, 1, 1], [T1, T2], 3)].filter((p) => p !== null),
+    holds: new Map(),
+    calendar: null,
+    early: new Map(),
+  }
+  const ballots: (Ballot | null)[] = [{ kind: 'approve', hash: hex(crit) }, null, null, null, null]
+  const [g] = byVersion(model, boxes, new Map(), { ballots, sequence: 1n, round: 10 }).versions
+  expect(g?.proposals.map((p) => [p.flags, p.by])).toEqual([
+    [0, s[0]],
+    [3, s[1]],
+  ])
+  const t1 = g?.digests.filter((x) => x.target === hex(T1)).map((x) => [x.flags, x.state, x.tally?.approvals])
+  expect(t1).toContainEqual([3, 'open', [0]])
+  expect(t1?.find(([f]) => f === 0)?.[2] ?? []).toEqual([])
 })

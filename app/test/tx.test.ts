@@ -8,7 +8,7 @@ const seat0 = 'COOP4HTKFJZCEZBDXCTCQBVIGOQXLBPNMBASVT3MYUCSDRZVYRVHFR6P2E'
 const live = process.env.NUP_LIVE === '1'
 
 test('methods come from the release ARC-56', () => {
-  expect(method('approveRelease')?.getSignature()).toBe('approveRelease(uint64,byte[32],byte[32])void')
+  expect(method('approveRelease')?.getSignature()).toBe('approveRelease(uint64,byte[32],byte[32],uint8)void')
   expect(method('noSuchMethod')).toBeNull()
 })
 

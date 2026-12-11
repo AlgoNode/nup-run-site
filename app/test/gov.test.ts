@@ -1,38 +1,39 @@
 // Governance actions on the release's program: ballots and box references as the CLI builds them, and (NUP_LIVE=1)
-// seat calls simulated on the live testnet gate 781261064 with empty signatures, plus a refused non-seat.
+// seat calls simulated on the live testnet gate 781362887 (NodeUp 0.5.8) with empty signatures, plus a refused non-seat.
 import { expect, test } from 'bun:test'
 import { concat, hex, utf8 } from '../src/chain'
 import { hasMethod, holdKey, releaseKey } from '../src/contract'
 import { build, releaseBallot, tally } from '../src/gov/build'
 import { parseDigest, rolesOf } from '../src/gov/roles'
-import { appAddress, simulate } from '../src/tx'
+import { appAddress, method, simulate } from '../src/tx'
 
 const live = process.env.NUP_LIVE === '1'
 const seats = [
   'COOP4HTKFJZCEZBDXCTCQBVIGOQXLBPNMBASVT3MYUCSDRZVYRVHFR6P2E',
-  'AQ2WH4DQDAZBRHXBCSLLWJ6E6B2PEP3QKDPT3ZWKOWMWBVX7N5BEVB3FIM',
-  'D6IGPQYOQQP2BVKNTZUPLUIH7KW2ZT6A6LJKCNTGIUC6TCDIFWAJR3ZP3E',
+  'T4ZHQBHBLPMKDBWBOM25WTPUMKWIWDF3ZEEGKXHBFBNJK3PV6UPMZ2TBME',
+  'BHTMW3EABAXY54YOAV7U26WRCXS6HIQBYXMRG2X5ACAM5Q4HS7SAKSVMEE',
 ]
 const target = new Uint8Array(32).fill(0xab)
 const manifest = new Uint8Array(32).fill(0xcd)
 
-test('release ballot is sha256(36bf935f ‖ itob(seq) ‖ target ‖ manifest), as OPERATIONS.md computes it', async () => {
+test('release ballot is sha256(selector ‖ itob(seq) ‖ target ‖ manifest ‖ flags), the payload approveRelease hashes', async () => {
+  const selector = method('approveRelease')?.getSelector() as Uint8Array
+  expect(method('approveRelease')?.getSignature()).toBe('approveRelease(uint64,byte[32],byte[32],uint8)void')
   const cli = new Uint8Array(
     await crypto.subtle.digest(
       'SHA-256',
-      concat([
-        Uint8Array.from([0x36, 0xbf, 0x93, 0x5f]),
-        Uint8Array.from([0, 0, 0, 0, 0, 0, 0, 7]),
-        target,
-        manifest,
-      ]) as BufferSource,
+      concat([selector, Uint8Array.from([0, 0, 0, 0, 0, 0, 0, 7]), target, manifest, Uint8Array.of(3)]) as BufferSource,
     ),
   )
-  expect(hex(releaseBallot(7n, target, manifest))).toBe(hex(cli))
+  expect(hex(releaseBallot(7n, target, manifest, 3))).toBe(hex(cli))
+  // Votes for the same binary with other flags do not add up.
+  expect(hex(releaseBallot(7n, target, manifest, 1))).not.toBe(hex(cli))
 })
 
-test('tally: approvals must exceed seats/2 plus rejects; rejects count from 5 seats', () => {
-  const b = releaseBallot(1n, target, manifest)
+test('tally: approvals must exceed seats/2 plus rejects; rejects count from 5 seats; flags split the ballots', () => {
+  const b = releaseBallot(1n, target, manifest, 0)
+  const other = releaseBallot(1n, target, manifest, 1)
+  expect(tally([b, b, other, other, null], b, true)).toMatchObject({ approvals: 2, needed: 3, passes: false })
   const r = concat([utf8('-'), b])
   expect(tally([b, b, null, null, null], b, true)).toMatchObject({ approvals: 2, rejects: 0, needed: 3, passes: false })
   expect(tally([b, b, r, null, null], b, true)).toMatchObject({ rejects: 1, needed: 4 })
@@ -54,7 +55,7 @@ test('roles from gate state', () => {
 })
 
 test.skipIf(!live)('testnet: approveRelease from a seat simulates and references t<target> like the CLI', async () => {
-  const r = await build({ method: 'approveRelease', args: [target, manifest] }, seats[0] as string)
+  const r = await build({ method: 'approveRelease', args: [target, manifest, 0] }, seats[0] as string)
   const call = r.txns.at(-1)
   const names = call?.applicationCall?.boxes.map((b) => hex(b.name)) ?? []
   expect(names[0]).toBe(hex(releaseKey(target)))
@@ -77,7 +78,7 @@ test.skipIf(!live)('testnet: a non-seat is refused with the contract message', a
     const s = await simulate((await build({ method: m, args: [] }, appAddress())).txns)
     expect(s.failure).toContain('not a current admin')
   }
-  const s = await simulate((await build({ method: 'approveRelease', args: [target, manifest] }, appAddress())).txns)
+  const s = await simulate((await build({ method: 'approveRelease', args: [target, manifest, 0] }, appAddress())).txns)
   expect(s.failure).toContain('not a current admin')
 })
 
@@ -95,6 +96,7 @@ test('the panel offers an automated attester the Attest view (and Propose), a se
     holds: new Map(),
     seen: [0n, 0n, 0n],
     named: { guardian: algosdkKey(seats[0] as string), sequence: 4n, cycle: 0n, holdRounds: 30_900n },
+    upgrades: [null, null, null],
     raw: new Map(),
   } as unknown as Parameters<typeof rolesOf>[0]
   const props = { gate, program: { kind: 'current', hash: '' } as const, round: 100, releases: [] }
@@ -108,7 +110,7 @@ test('the panel offers an automated attester the Attest view (and Propose), a se
   const autoActions = renderToStaticMarkup(
     createElement(Actions, { ...props, address: appAddress(), roles: rolesOf(gate, appAddress()) }),
   )
-  expect(autoActions.includes('Propose a release')).toBe(hasMethod('proposeRelease'))
+  expect(autoActions.includes('Create a release bundle')).toBe(hasMethod('proposeRelease'))
   expect(autoActions).not.toContain('Your vote')
   expect(as('A7NMWS3NT3IUDMLVO26ULGXGIIOUQ3ND2TXSER6EBGRZNOBOUIQXHIBGDE')).toContain('holds no seat')
   const seat = renderToStaticMarkup(
@@ -116,7 +118,8 @@ test('the panel offers an automated attester the Attest view (and Propose), a se
   )
   for (const label of ['Your vote', 'Approve', 'Withdraw my vote', 'Other matters', 'Pause installations now'])
     expect(seat).toContain(label)
-  expect(seat.includes('Propose a release')).toBe(hasMethod('proposeRelease'))
+  expect(seat.includes('Create a release bundle')).toBe(hasMethod('proposeRelease'))
+  expect(seat).toContain('Local manifest file')
   if (hasMethod('hold')) for (const label of ['Reject', 'Hold', 'Abstain', 'Check in']) expect(seat).toContain(label)
 })
 

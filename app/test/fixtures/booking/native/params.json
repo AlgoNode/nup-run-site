@@ -1,8 +1,8 @@
 {
   "consensus-version": "https://github.com/algorandfoundation/specs/tree/73c43b4a9699390884c51e2a9598d49e28373d10",
   "fee": 0,
-  "genesis-hash": "gPLbc0j/WwaJry5gZB7ghBqA7AQ2VD9K2aKq4RoOmHg=",
+  "genesis-hash": "97jWiCYxHGO0oty/mMw6+vM25cKrsRwd1qimDTWmM6E=",
   "genesis-id": "f1qa-v1",
-  "last-round": 13,
+  "last-round": 15,
   "min-fee": 1000
 }
