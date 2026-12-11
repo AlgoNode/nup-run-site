@@ -15,6 +15,18 @@ The installers themselves live in the NodeUp repository and ship in its signed r
 
 To ship a new NodeUp release on nup.run, change `UPDATER_VERSION` and push.
 
+## The app
+
+The same page is also an installable app (PWA), with sections for Governance, Validator and Attest on hash routes (`#/gov`, `#/validator`, `#/attest`). The Install section stays plain HTML and works without JavaScript; the app mounts beside it only when another section is opened. Its sources are in `app/` (React, Vite, Bun, Biome, tsgo, `@txnlab/use-wallet` v5 with Pera, Defly and Lute).
+
+- **Contract interface.** `build.sh` copies the gate's ARC-56 interface and program pins out of the same signature-checked NodeUp release. The app checks the live gate's approval program against those pins: a gate running another program is shown read-only.
+- **Endpoints.** `networks/<network>.env` names the free Nodely algod and indexer (`ALGOD`, `INDEXER`) and the delegation and Réti registries. The CSP in `_headers` allows exactly these hosts plus the wallet bridges.
+- **Service worker.** `sw.js` precaches the page and the governance read path. It never caches or serves the installers, `/m/`, `SHA256SUMS` or chain requests. A new version waits for the user to press Reload.
+- **Local copy.** `nup-local.html` is the whole page and app in one file that opens from disk. It has a hash-only script CSP, and its digest is in `SHA256SUMS`.
+- **Budget.** `tests/site.sh` holds first paint under 120 KB and the governance read path under 250 KB, gzipped. The wallet SDKs load only on "Connect wallet".
+
+`cd app && bun install`, then run `./build.sh testnet out/testnet` from the repository root and serve `out/testnet` to work on it.
+
 ## Tests and deploys
 
 `bash tests/site.sh` builds every network and checks the gate, the release pin, that the installers match the signed release, that an altered checksum list is refused, and that the stylesheet keeps to the named type scale.

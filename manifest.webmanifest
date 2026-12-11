@@ -1,0 +1,17 @@
+{
+  "name": "nup.run · Node(ly) UPdater",
+  "short_name": "nup.run",
+  "description": "Validator-authorized upgrades for Algorand nodes: installers, gate governance and validator bookings.",
+  "id": "/",
+  "start_url": "/#/gov",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#1d1c1a",
+  "theme_color": "#1d1c1a",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "/nodely.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}
