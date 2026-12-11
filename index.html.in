@@ -47,7 +47,7 @@
   <div role="tabpanel" id="p-linux" aria-labelledby="t-linux">
     <div class="term"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
       <div class="term-line"><pre><code><span class="k">curl</span> -fsSL https://nup.run/install.sh | <span class="k">sudo bash</span></code></pre><button class="copy" type="button" aria-label="Copy command">Copy</button></div></div>
-    <p class="fine">DEB package, FUNC or a standalone node, including WSL. Installs a five-minute systemd timer.</p>
+    <p class="fine">DEB package, FUNC or a standalone node (WSL: <a href="https://github.com/AlgoNode/nodely-updater/blob/v@VERSION@/docs/install/wsl.md">its own guide</a>). Installs a five-minute systemd timer.</p>
   </div>
   <div role="tabpanel" id="p-macos" aria-labelledby="t-macos" hidden>
     <div class="term"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -63,8 +63,8 @@
   <p class="needs">Run it on the host of a running, synced validator with an active participation key. The installer shows every step and asks for automated or custom setup before it changes anything.</p>
 
   <nav class="links">
-    <a href="https://github.com/AlgoNode/nodely-updater/blob/v@VERSION@/OPERATIONS.md">Guides &amp; documentation</a>
-    <a href="https://github.com/AlgoNode/nodely-updater/blob/v@VERSION@/SCENARIOS.md">Upgrade scenarios</a>
+    <a href="https://github.com/AlgoNode/nodely-updater/blob/v@VERSION@/docs/USER-GUIDE.md">Guides &amp; documentation</a>
+    <a href="https://github.com/AlgoNode/nodely-updater/blob/v@VERSION@/docs/SCENARIOS.md">Upgrade scenarios</a>
   </nav>
 
   <details class="card">

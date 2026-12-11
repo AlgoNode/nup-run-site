@@ -28,6 +28,9 @@ for env in networks/*.env; do
         grep -Fq "$NETWORK_LABEL" "$site/index.html" || fail "$name page does not name the network"
         grep -Fq '<title>./nup.run - Node(ly) UPdater</title>' "$site/index.html" || fail 'page title'
         grep -Fq 'https://github.com/AlgoNode/nodely-updater"' "$site/index.html" || fail 'no GitHub link'
+        while read -r doc; do
+            [[ -f $out/$name-release/nodely-updater-$UPDATER_VERSION/$doc ]] || fail "$name page links $doc, which $tag lacks"
+        done < <(grep -oE "nodely-updater/blob/$tag/[^\"]+" "$site/index.html" | cut -d/ -f4-)
         grep -Fq "<b>install.sh</b>$(sha256sum "$site/install.sh" | cut -d' ' -f1)" "$site/index.html" || fail 'ticker lacks the install.sh digest'
         echo "PASS site: $name one-liners carry the gate and run the signed NodeUp $tag installers"
         # The app: its CSP lets it reach this network's endpoints, the worker never touches the installers, the
