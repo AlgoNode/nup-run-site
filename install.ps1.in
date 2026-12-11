@@ -1,27 +1,23 @@
 # NodeUp one-line installer for native Windows FUNC, served by @SITE@ (@NETWORK_LABEL@).
 #
-#   irm @SITE@/install.ps1 | iex
-#   & ([scriptblock]::Create((irm @SITE@/install.ps1))) -Telemetry off -Plan
+#   Use the verified bootstrap command from the signed site tag.
 #
 # Run from an elevated, native 64-bit Windows PowerShell 5.1 or newer session. It fetches the
 # FUNC installer from @SITE@ and runs it with this network's gate: app @APP_ID@,
-# creator @CREATOR@, manifest mirror @MIRROR@. Parameters you pass override these defaults.
+# creator @CREATOR@, manifest mirror @MIRROR@. Only enrollment options may be overridden.
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-$nodeupDefaults = @{ AppId = '@APP_ID@'; Creator = '@CREATOR@'; Mirror = '@MIRROR@'; Version = '@VERSION@'; ReleaseBase = 'https://github.com/AlgoNode/nodely-updater/releases/download/v@VERSION@' }
+$nodeupDefaults = @{ AppId = '@APP_ID@'; Creator = '@CREATOR@'; Mirror = '@MIRROR@'; Version = '@VERSION@'; ReleaseBase = 'https://github.com/AlgoNode/nodely-updater/releases/download/v@VERSION@'; ArchiveSha256 = '@SHA_ARCHIVE@' }
 $nodeupArgs = @{}
 for ($i = 0; $i -lt $args.Count; $i++) {
     $name = [string]$args[$i]
     if ($name -notmatch '^-([A-Za-z]+)$') { throw "NodeUp: unexpected argument '$name'" }
     $name = $Matches[1]
+    if ($name -notin 'PublicName','Telemetry','Delegate','Expiry','Yes','Custom','Plan') { throw "NodeUp: unsupported option $name" }
     if ($i + 1 -lt $args.Count -and ([string]$args[$i + 1]) -notmatch '^-[A-Za-z]+$') { $nodeupArgs[$name] = $args[$i + 1]; $i++ }
     else { $nodeupArgs[$name] = $true }
 }
 foreach ($k in $nodeupDefaults.Keys) { if (-not $nodeupArgs.ContainsKey($k)) { $nodeupArgs[$k] = $nodeupDefaults[$k] } }
-$nodeupSource = (Invoke-WebRequest -UseBasicParsing '@SITE@/install-windows.ps1').Content
-if ($nodeupSource -isnot [byte[]]) { $nodeupSource = [Text.Encoding]::UTF8.GetBytes([string]$nodeupSource) }
-$nodeupHash = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($nodeupSource)).Replace('-', '').ToLowerInvariant()
-if ($nodeupHash -ne '@SHA_WINDOWS@') { throw "NodeUp: install-windows.ps1 does not match this dispatcher (sha256 $nodeupHash); retry in a minute" }
 # The installer ends with exit; run it as a child process so a refusal leaves this window open.
 $nodeupFile = Join-Path ([IO.Path]::GetTempPath()) ('nodeup-install-' + [guid]::NewGuid().ToString('N') + '.ps1')
 $nodeupList = @()
@@ -30,9 +26,11 @@ foreach ($k in $nodeupArgs.Keys) {
     if ($nodeupArgs[$k] -isnot [bool]) { $nodeupList += [string]$nodeupArgs[$k] }
 }
 try {
-    [IO.File]::WriteAllBytes($nodeupFile, $nodeupSource)
+    Invoke-WebRequest -UseBasicParsing '@SITE@/install-windows.ps1' -OutFile $nodeupFile
+    $nodeupHash = (Get-FileHash -LiteralPath $nodeupFile -Algorithm SHA256).Hash
+    if ($nodeupHash -ne '@SHA_WINDOWS@') { throw "NodeUp: installer digest mismatch" }
     & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File $nodeupFile @nodeupList
-    if ($LASTEXITCODE -ne 0) { Write-Warning "NodeUp installer stopped (exit $LASTEXITCODE)" }
+    if ($LASTEXITCODE -ne 0) { throw "NodeUp installer stopped (exit $LASTEXITCODE)" }
 } finally {
     Remove-Item -LiteralPath $nodeupFile -Force -ErrorAction SilentlyContinue
 }

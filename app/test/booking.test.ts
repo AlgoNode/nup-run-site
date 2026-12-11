@@ -9,6 +9,7 @@
 import { expect, test } from 'bun:test'
 import algosdk from 'algosdk'
 import { b64 } from '../src/chain'
+import { cfg } from '../src/config'
 import { earlyKey, releaseKey } from '../src/contract'
 import { exportUnsigned, splitFile } from '../src/tx'
 import { bookingGroup, bookingInput, cancelGroup, cancelInput, Refusal } from '../src/validator/build'
@@ -72,7 +73,13 @@ async function build(kind: string, query: string, requested: bigint) {
   if (!release) throw new Error('release not found')
   const input = bookingInput(chain, node, { release, expiry: 800, requested }, f.minFee)
   const notes = f.notes.length === 2 ? f.notes : [new Uint8Array(), f.notes[0] as Uint8Array]
-  return { f, chain, node, input, file: exportUnsigned(bookingGroup(input, f.sp, notes)) }
+  const previous = cfg.appId
+  try {
+    cfg.appId = Number(env.gate)
+    return { f, chain, node, input, file: exportUnsigned(bookingGroup(input, f.sp, notes)) }
+  } finally {
+    cfg.appId = previous
+  }
 }
 
 test('native first booking matches the CLI file byte for byte (no deposit after the opt-in, bookNative, mode 0)', async () => {

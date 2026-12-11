@@ -1,15 +1,13 @@
 // Governance, public part: status, who governs, releases grouped by version (proposals, votes and tally, approvals,
 // attestations), other open proposals and the rest of the history.
 // State and boxes are plain REST reads; history (algosdk, msgpack blocks) loads in its own chunk after the status
-// renders. GovActions (P3) mounts lazily below "Who governs".
-import { hexToBytes } from '@noble/hashes/utils.js'
-import { lazy, type RefObject, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+// renders.
+import { type RefObject, useEffect, useMemo, useRef, useState } from 'react'
 import { type AppParams, application, hex, short, status } from '../chain'
 import { cfg } from '../config'
 import {
   type Ballot,
   ballot,
-  bundleId,
   decodeGlobal,
   detectProgram,
   type GateState,
@@ -18,7 +16,6 @@ import {
   num,
   type Program,
 } from '../contract'
-import type { KnownRelease } from '../gov/GovActions'
 import { type GateBoxes, readBoxes } from '../read/boxes'
 import type { HistoryState, LiveHistory } from '../read/live'
 import { type Labels, readManifest } from '../read/manifest'
@@ -35,8 +32,6 @@ import {
 import { ballotStatus } from '../read/tally'
 import { byVersion } from '../read/versions'
 import { useSession } from '../session'
-
-const GovActions = lazy(() => import('../gov/GovActions'))
 
 interface Read {
   round: number
@@ -196,40 +191,6 @@ export default function Governance() {
     return [...out]
   }, [boxes, model])
   const labels = useManifests(pairs)
-
-  // Releases GovActions can vote on or attest: approved ones (t boxes), those under vote at this sequence and the
-  // digests listed in release proposals (the only ones a gate with proposeRelease lets a seat approve).
-  const releases = useMemo<KnownRelease[]>(() => {
-    const label = (t: string) => {
-      const m = labels.get(t)
-      return m?.state === 'ok' ? `${m.version} · ${m.platforms.join(', ')}` : undefined
-    }
-    const out: KnownRelease[] = (boxes?.releases ?? []).map((r) => ({
-      target: r.target,
-      manifest: r.manifest,
-      flags: r.flags,
-      approved: true,
-      label: label(hex(r.target)),
-    }))
-    const approved = new Set(out.map((r) => hex(r.target)))
-    for (const p of model?.proposals.values() ?? [])
-      if (p.method === 'approveRelease' && p.target && p.manifest && p.sequence === sequence && !approved.has(p.target))
-        out.push({
-          target: hexToBytes(p.target),
-          manifest: hexToBytes(p.manifest),
-          flags: p.flags ?? null,
-          approved: false,
-          label: label(p.target),
-        })
-    // Every bundle lists its binaries: the same binary may sit in bundles with other flags.
-    const same = (r: KnownRelease, t: Uint8Array, m: Uint8Array, f: number | null) =>
-      hex(r.target) === hex(t) && bundleId(r.manifest, r.flags) === bundleId(m, f)
-    for (const p of boxes?.proposals ?? [])
-      for (const t of p.digests)
-        if (!out.some((r) => same(r, t, p.manifest, p.flags) || (r.approved && hex(r.target) === hex(t))))
-          out.push({ target: t, manifest: p.manifest, flags: p.flags, approved: false, label: label(hex(t)) })
-    return out
-  }, [boxes, model, labels, sequence])
 
   if (error && !read)
     return (
@@ -394,9 +355,10 @@ export default function Governance() {
           </p>
         )}
       </section>
-      <Suspense fallback={null}>
-        <GovActions gate={state} program={program} round={round} releases={releases} />
-      </Suspense>
+      <p className="notice">
+        Governance is read-only. Use goal on a trusted machine to review and sign proposals and votes. Never connect an
+        admin or attester key to this site.
+      </p>
       <Versions {...panels} />
       <OpenProposals {...panels} />
       {tiers && (

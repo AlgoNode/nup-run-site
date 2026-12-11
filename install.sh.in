@@ -1,29 +1,34 @@
 #!/bin/sh
 # NodeUp one-line installer for macOS and Linux, served by @SITE@ (@NETWORK_LABEL@).
 #
-#   curl -fsSL @SITE@/install.sh | sudo bash
-#   curl -fsSL @SITE@/install.sh | sudo bash -s -- --telemetry off --plan
+#   Use the verified bootstrap command from the signed site tag.
 #
 # It fetches the platform installer from @SITE@ and runs it with this network's gate:
 # app @APP_ID@, creator @CREATOR@, manifest mirror @MIRROR@.
 # It installs the NodeUp release this site was built from (v@VERSION@). Arguments after `--` go to the
-# installer and override these defaults.
+# installer and may customize enrollment only.
 # Everything runs inside main, so bash has read the whole script before the installer starts:
 # the installer prompts on /dev/tty and never sees the rest of this script on stdin.
 set -eu
 main() {
+    for arg in "$@"; do
+        case "$arg" in
+            --archive-sha256|--version|--release-base|--app-id|--creator|--mirror)
+                echo "NodeUp: $arg is pinned by this dispatcher" >&2; exit 1 ;;
+        esac
+    done
     case "$(uname -s)" in
         Darwin) os=macos ;;
         Linux) os=linux ;;
-        *) echo "NodeUp: $(uname -s) is not supported here. On Windows run: irm @SITE@/install.ps1 | iex" >&2; exit 1 ;;
+        *) echo "NodeUp: $(uname -s) is not supported here. Use the verified Windows command" >&2; exit 1 ;;
     esac
     if [ "$(id -u)" != 0 ]; then
-        echo "NodeUp: run as root: curl -fsSL @SITE@/install.sh | sudo bash" >&2
+        echo "NodeUp: run the verified bootstrap command with sudo available" >&2
         exit 1
     fi
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT INT TERM
-    curl -fsSL --proto '=https' --tlsv1.2 "@SITE@/install-$os.sh" -o "$tmp/install.sh"
+    curl -qfsSL --proto '=https' --tlsv1.2 "@SITE@/install-$os.sh" -o "$tmp/install.sh"
     case $os in macos) want=@SHA_MACOS@ ;; linux) want=@SHA_LINUX@ ;; esac
     if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$tmp/install.sh"); else got=$(shasum -a 256 "$tmp/install.sh"); fi
     if [ "${got%% *}" != "$want" ]; then
@@ -31,6 +36,6 @@ main() {
         exit 1
     fi
     bash "$tmp/install.sh" --app-id '@APP_ID@' --creator '@CREATOR@' --mirror '@MIRROR@' \
-        --version '@VERSION@' --release-base 'https://github.com/AlgoNode/nodely-updater/releases/download/v@VERSION@' "$@" </dev/null
+        --version '@VERSION@' --release-base 'https://github.com/AlgoNode/nodely-updater/releases/download/v@VERSION@' --archive-sha256 '@SHA_ARCHIVE@' "$@" </dev/null
 }
 main "$@"

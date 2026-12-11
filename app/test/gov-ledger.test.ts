@@ -39,7 +39,8 @@ async function send(txns: algosdk.Transaction[]): Promise<number> {
     if (!sk) throw new Error('no test key')
     return algosdk.signTransaction(t, sk).blob
   })
-  return (await tx.submit(signed)).round
+  const { txid } = await algod.sendRawTransaction(signed).do()
+  return Number((await algosdk.waitForConfirmation(algod, txid, 8)).confirmedRound)
 }
 async function global(key: Uint8Array): Promise<Uint8Array | null> {
   const app = await algod.getApplicationByID(appId).do()

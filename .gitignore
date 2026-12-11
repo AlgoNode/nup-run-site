@@ -1,3 +1,5 @@
 .cache/
 out/
 app/node_modules/
+/check.sh
+/check.ps1

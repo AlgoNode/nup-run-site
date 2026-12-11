@@ -2,18 +2,21 @@
 
 The static site at [nup.run](https://nup.run): one-line installers for [NodeUp](https://github.com/AlgoNode/nodely-updater), the Nodely updater for Algorand validators.
 
-The installers themselves live in the NodeUp repository and ship in its signed releases. This repository holds the page, the small dispatchers behind `curl -fsSL https://nup.run/install.sh | sudo bash` and `irm https://nup.run/install.ps1 | iex`, and the gate identity for each network. Changing the page needs no NodeUp release.
+## Verify an installer release
 
-## How a build works
+Start from an independently trusted checkout of this repository, with the pinned release public key. From a Linux machine with Git, GnuPG, GNU tar, patch and coreutils, fetch both repositories' signed tags. Run this command locally for each candidate.
 
-`networks/<network>.env` names the gate (app ID, creator, manifest mirror) and pins `UPDATER_VERSION`. `./build.sh <network> <outdir>`:
+```bash
+./verify-installers.sh testnet "$SIGNED_SITE_TAG" ../nodeup v0.5.8
+```
 
-1. downloads that NodeUp GitHub release (archive, `SHA256SUMS`, `SHA256SUMS.asc`) into `.cache/`;
-2. checks the signature on `SHA256SUMS` against the release key in `keys/updater-release.asc` (fingerprint B13C 12D9 898E 128C 1136 B022 931A B1B1 1249 1E63), then the archive against `SHA256SUMS`;
-3. copies the three installers out of the archive, and fills the dispatchers with the gate, the release version and each installer's SHA-256, which the dispatchers check before running it;
-4. copies the page, fonts and any manifests in `m/` (each named by its own SHA-256), and writes `SHA256SUMS` for everything served.
+It verifies both annotated tag names and signatures against B13C12D9898E128C1136B022931AB1B112491E63, recreates the NodeUp archive, verifies its detached release checksum signature and prints the two dispatcher SHA-256 values. The checksums can be cached in `.cache/v0.5.8/`. A different compression toolchain that changes the archive bytes will fail verification. The site tag binds a security backport to v0.5.8 only. Later releases must include the digest and signature checks themselves.
 
-To ship a new NodeUp release on nup.run, change `UPDATER_VERSION` and push.
+Compare both hashes with the proposed goal request on a trusted machine. Use the majority multisig procedure in NodeUp's `contract/installer/README.md`. Approve before deployment. An empty `INSTALLER_APP_ID` disables the copy buttons. Pin the independently checked network registry ID in the signed tag. The site must never be the sole source of a bootstrap command or registry ID.
+
+Build with `./build.sh testnet out` (also requires Python 3 and Bun). Verify the bootstrap text against the signed tag. The local goal reads the network and registry before sudo. With no goal, explicitly set NUP_REST=1 to require agreement from two public endpoints. A local node that fails verification never falls back automatically. Each dispatcher pins the network, platform installer and release archive. The platform scripts require GnuPG and a valid signed checksum list.
+
+Governance and attestations are read-only, including in the offline copy. Use the signed NodeUp checkout and the goal commands in docs/GOVERNANCE.md. Never use an admin or attester wallet with this site, including cached versions. Validator bookings and cancellations remain available.
 
 ## The app
 
@@ -36,3 +39,7 @@ Every push to `main` runs the tests and deploys to the Cloudflare Pages project 
 ## Licence
 
 AGPL-3.0, like NodeUp. The Inter and JetBrains Mono fonts are under the SIL Open Font License (`fonts/OFL-*.txt`).
+
+Generate local bootstrap files with `python3 bootstrap/render.py testnet` in the verified signed checkout. The command fails if the registry ID is unset. Unix reads goal as the invoking user, then uses sudo only for a matching script. Use `ALGORAND_DATA` to select the node, `NUP_GOAL` for a goal executable path, or `NUP_CONTAINER` on Unix for a NodeKit container. Explicit `NUP_REST=1` requires two fresh public endpoint reads and jq on Unix. The deployment script requires both endpoints to return both candidate hashes.
+
+Run `bash tests/verify.sh` for disposable signed tags and `bash tests/bootstrap.sh` for the one-liners. The PowerShell cases run when pwsh is available.

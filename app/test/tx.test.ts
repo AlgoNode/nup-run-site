@@ -1,8 +1,8 @@
 // The shared transaction layer against the live testnet gate: a seat's withdrawVote simulates with an empty
-// signature (no keys needed), the unsigned file round-trips, and unknown methods are refused.
+// signature (no keys needed), governance signing and export are refused, and unknown methods are refused.
 import { expect, test } from 'bun:test'
 import algosdk from 'algosdk'
-import { call, exportUnsigned, method, simulate, suggested } from '../src/tx'
+import { call, exportUnsigned, method, signWithWallet, simulate, submit, suggested } from '../src/tx'
 
 const seat0 = 'COOP4HTKFJZCEZBDXCTCQBVIGOQXLBPNMBASVT3MYUCSDRZVYRVHFR6P2E'
 const live = process.env.NUP_LIVE === '1'
@@ -12,7 +12,7 @@ test('methods come from the release ARC-56', () => {
   expect(method('noSuchMethod')).toBeNull()
 })
 
-test('unsigned file is goal format: concatenated SignedTxn maps without a signature', async () => {
+test('governance cannot be exported, signed or broadcast', async () => {
   const sp = {
     fee: 0n,
     minFee: 1000n,
@@ -23,10 +23,10 @@ test('unsigned file is goal format: concatenated SignedTxn maps without a signat
     flatFee: true,
   }
   const t = call({ method: 'withdrawVote', args: [1n], sender: seat0 }, sp)
-  const file = exportUnsigned([t, t])
-  const one = algosdk.decodeSignedTransaction(file.slice(0, file.length / 2))
-  expect(one.txn.txID()).toBe(t.txID())
-  expect(one.sig).toBeUndefined()
+  expect(() => exportUnsigned([t])).toThrow('read-only')
+  await expect(signWithWallet([t], [0])).rejects.toThrow('read-only')
+  const file = algosdk.encodeMsgpack(new algosdk.SignedTransaction({ txn: t }))
+  await expect(submit([file])).rejects.toThrow('read-only')
 })
 
 test.skipIf(!live)('a seat withdrawVote simulates on the testnet gate', async () => {
