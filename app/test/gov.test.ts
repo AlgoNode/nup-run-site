@@ -2,8 +2,9 @@
 // seat calls simulated on the live testnet gate 781362887 (NodeUp 0.5.8) with empty signatures, plus a refused non-seat.
 import { expect, test } from 'bun:test'
 import { concat, hex, utf8 } from '../src/chain'
-import { hasMethod, holdKey, releaseKey } from '../src/contract'
+import { hasMethod, holdKey, proposalKey, releaseKey } from '../src/contract'
 import { build, releaseBallot, tally } from '../src/gov/build'
+import { bundleAction, bundleFlags, localManifest } from '../src/gov/bundle'
 import { parseDigest, rolesOf } from '../src/gov/roles'
 import { appAddress, method, simulate } from '../src/tx'
 
@@ -54,16 +55,30 @@ test('roles from gate state', () => {
   expect(rolesOf(gate, appAddress())).toEqual({ seat: null, guardian: false, auto: false })
 })
 
-test.skipIf(!live)('testnet: approveRelease from a seat simulates and references t<target> like the CLI', async () => {
+// Gate 781362887 has no bundle yet: approveRelease references t, H and p‖manifest‖flags like the CLI and is refused
+// before signing and by the gate; a seat's bundle (built by the form's code from a local manifest) simulates.
+test.skipIf(!live)('testnet: approveRelease from a seat references t, H, p‖m‖f; a seat bundle simulates', async () => {
   const r = await build({ method: 'approveRelease', args: [target, manifest, 0] }, seats[0] as string)
   const call = r.txns.at(-1)
   const names = call?.applicationCall?.boxes.map((b) => hex(b.name)) ?? []
-  expect(names[0]).toBe(hex(releaseKey(target)))
-  if (hasMethod('hold')) expect(names[1]).toBe(hex(holdKey(target)))
+  expect(names).toEqual([releaseKey(target), holdKey(target), proposalKey(manifest, 0)].map(hex))
   expect(call?.fee).toBe(20_000n)
-  const s = await simulate(r.txns)
-  expect(s.failure).toBeUndefined()
-  expect(s.events.map((e) => e.name)).toContain('Vote')
+  expect(r.refusal).toContain('release not proposed')
+  expect((await simulate(r.txns)).failure).toContain('release not proposed')
+  const bytes = utf8(
+    JSON.stringify({
+      schema: 1,
+      artifacts: { 'linux-amd64-deb': { version: '9.9.9', channel: 'stable', algod_sha256: hex(target) } },
+    }),
+  )
+  const m = await localManifest(bytes)
+  const flags = bundleFlags({ critical: true, consensus: true, binaryOnly: false })
+  const propose = await build(bundleAction(m, flags), seats[0] as string)
+  expect(propose.refusal).toBeUndefined()
+  expect(propose.txns[0]?.payment?.amount).toBe(41_700n)
+  const sim = await simulate(propose.txns)
+  expect(sim.failure).toBeUndefined()
+  expect(sim.events.find((e) => e.name === 'ReleaseProposed')?.args.field8).toBe(3n)
 })
 
 test.skipIf(!live)('testnet: withdrawVote and pause from seat 0 (also the guardian) simulate', async () => {
@@ -78,8 +93,14 @@ test.skipIf(!live)('testnet: a non-seat is refused with the contract message', a
     const s = await simulate((await build({ method: m, args: [] }, appAddress())).txns)
     expect(s.failure).toContain('not a current admin')
   }
-  const s = await simulate((await build({ method: 'approveRelease', args: [target, manifest, 0] }, appAddress())).txns)
-  expect(s.failure).toContain('not a current admin')
+  // approveRelease checks the bundle before the seat; a non-seat may not propose a bundle either.
+  const bytes = utf8(
+    JSON.stringify({ schema: 1, artifacts: { 'linux-amd64-deb': { version: '9.9.9', algod_sha256: hex(target) } } }),
+  )
+  const p = await build(bundleAction(await localManifest(bytes), 5), appAddress())
+  expect(p.refusal).toBe('binary-only needs a critical flag and an admin seat')
+  // Neither a seat nor an automated attester: the gate refuses the proposer first.
+  expect((await simulate(p.txns)).failure).toContain('not a current admin')
 })
 
 test('the panel offers an automated attester the Attest view (and Propose), a seat its votes, anyone else a hint', async () => {

@@ -261,7 +261,7 @@ function Digest({ d, props }: { d: DigestRow; props: PanelsProps }) {
 
 function ProposedBy({ p }: { p: ReleaseProposalRow }) {
   return (
-    <li className="bundle">
+    <li>
       {p.flags === null ? 'Manifest' : 'Bundle'} <code title={p.manifest}>{p.manifest.slice(0, 8)}…</code>{' '}
       <Flags flags={p.flags} /> · {p.digests.length} digest
       {p.digests.length === 1 ? '' : 's'} ·{' '}

@@ -156,3 +156,54 @@ t('state of the next contract: seen (last active round per seat) and holdRounds'
   expect(s.seen).toEqual([70_000_000n, 0n, 69_000_000n])
   expect(num(s, 'holdRounds')).toBe(30_900n)
 })
+
+t('release-tiers events: early vouch and block, upgrade approved, cancelled, carried out, renounced', () => {
+  const abi = makeAbi(arc)
+  const [A, C, P] = [new Uint8Array(32).fill(0x61), new Uint8Array(32).fill(0x62), new Uint8Array(32).fill(0x63)]
+  const decision = [A, C, P, 3, 17, 44, 3] as const
+  const up = sha(method('approveUpgrade').getSelector(), itob(4n), itob(0n), A, C, P, Uint8Array.of(3, 17, 44, 3))
+  const cancel = sha(method('cancelUpgrade').getSelector(), itob(5n), itob(0n))
+  const model = derive(
+    [
+      call(
+        robot,
+        'attestRelease',
+        [T, M, 1, 1, R],
+        [event('Attested', [robot, 1n, T, M, 1, R]), event('EarlyVouched', [T, M, 0n])],
+        20,
+      ),
+      call(seats[0] as string, 'hold', [T], [event('EarlyBlocked', [T]), event('Held', [4n, T, 40_000n])], 21),
+      call(
+        seats[0] as string,
+        'approveUpgrade',
+        [4n, 0n, ...decision],
+        [event('Vote', [4n, 0n, up]), event('UpgradeApproved', [4n, 0n, ...decision, 1_900_000_000n, 0n])],
+        22,
+      ),
+      call(
+        seats[1] as string,
+        'cancelUpgrade',
+        [5n, 0n],
+        [event('Vote', [5n, 1n, cancel]), event('UpgradeCancelled', [5n, 0n])],
+        23,
+      ),
+      call(seats[2] as string, 'upgrade', [], [event('Upgraded', [A, C, P, 3])], 24),
+      call(seats[2] as string, 'renounce', [], [event('Renounced', [1_900_000_100n])], 25),
+    ],
+    abi,
+  )
+  const text = (k: string) =>
+    model.items
+      .filter((i) => i.kind === k)
+      .map((i) => i.parts.map((p) => (typeof p === 'string' ? p : 'addr' in p ? p.addr : p.target)).join(''))
+  expect(text('vouch')).toEqual([`Automated attester u0 vouched for an early install of ${hex(T)}`])
+  expect(text('early-block')).toEqual([`The early path of ${hex(T)} is closed for good`])
+  expect(text('upgrade')).toEqual([
+    'The gate was upgraded to approval program 616161616161… (format 3, source 636363636363…)',
+  ])
+  expect(text('renounce')).toEqual(['Contract upgrades were given up for good'])
+  const decisions = model.items.filter((i) => i.kind === 'decision').map((i) => i.parts.join(''))
+  expect(decisions.some((d) => d.includes('upgrade the gate to approval program 616161616161… (format 3)'))).toBe(true)
+  expect(decisions.some((d) => d.includes('cancel the pending upgrade of the gate'))).toBe(true)
+  expect(model.proposals.get(hex(up))?.decided?.round).toBe(22)
+})

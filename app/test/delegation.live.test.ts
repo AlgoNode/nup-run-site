@@ -1,4 +1,4 @@
-// Live and read-only against testnet (NUP_LIVE=1): the delegation registry 781261050 is the pinned current
+// Live and read-only against testnet (NUP_LIVE=1): the delegation registry 781362885 is the pinned current
 // program (version-2 requests), a request for the gate creator compiles to an unsalted escrow, and its owner
 // payment simulates with an empty signature. Nothing is submitted. The settle group cannot be simulated here: D is
 // unfunded without a real payment (the private-ledger test settles for real).
@@ -15,7 +15,7 @@ const delegate = 'GQ2DINBUGQ2DINBUGQ2DINBUGQ2DINBUGQ2DINBUGQ2DINBUGQ2EJI4YQE'
 test.skipIf(!live)(
   'testnet: registry version, escrow, and A’s payment simulates',
   async () => {
-    const app = await algod.getApplicationByID(781261050).do()
+    const app = await algod.getApplicationByID(781362885).do()
     const version = registryVersion(
       app.params?.approvalProgram as Uint8Array,
       app.params?.clearStateProgram as Uint8Array,
@@ -27,7 +27,7 @@ test.skipIf(!live)(
     const r = await prepare(algod, teal, {
       owner,
       delegate,
-      registry: 781261050,
+      registry: 781362885,
       expiry: start + 100_000,
       scope: nativeScope(781261064, [owner]),
       kind: 0,

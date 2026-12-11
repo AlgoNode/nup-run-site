@@ -324,6 +324,37 @@ describe.skipIf(!run)('governor-votes on a private ledger', () => {
     expect(rolesOf((await b.readLive()).state, addr(attester))).toEqual({ seat: null, guardian: false, auto: true })
   })
 
+  // GOVERNANCE.md "Upgrade the gate": the ballot is sha256(selector ‖ itob(seq) ‖ itob(target) ‖ decision); the app's
+  // tally row counts the gate's own Vote events only when the preimages match. The deciding vote writes upg0, which
+  // the Governance page reads as the pending upgrade; a later majority cancels it.
+  test('three seats approve a gate upgrade (upg0 pending), three cancel it; history names both decisions', async () => {
+    const [s0, s1, s2] = seats as [algosdk.Account, algosdk.Account, algosdk.Account]
+    const program = [digest(0x61), digest(0x62), digest(0x63), 3, 17, 44, 3]
+    const tallies: string[] = []
+    let decided: Awaited<ReturnType<typeof act>> | null = null
+    for (const s of [s0, s1, s2]) {
+      const r = await act(s, { method: 'approveUpgrade', args: [0n, ...program] })
+      expect(r.sim.failure).toBeUndefined()
+      tallies.push(row(r.review, 'Tally after this vote'))
+      decided = r
+    }
+    expect(tallies).toEqual([
+      '1 approve · needs 3 of 5',
+      '2 approve · needs 3 of 5',
+      '3 approve · needs 3 of 5 · this vote decides',
+    ])
+    expect(decided?.sim.events.map((e) => e.name)).toEqual(['Vote', 'UpgradeApproved'])
+    const [pending, registryUpgrade, renounce] = (await b.readLive()).state.upgrades
+    expect([registryUpgrade, renounce]).toEqual([null, null])
+    expect(pending).toMatchObject({ target: 0, pages: 3, uints: 17, slices: 44, format: 3, epoch: 0n })
+    expect(Buffer.from(pending?.approval as Uint8Array).toString('hex')).toBe(Buffer.from(digest(0x61)).toString('hex'))
+    for (const s of [s0, s1, s2]) {
+      const r = await act(s, { method: 'cancelUpgrade', args: [0n] })
+      expect(r.sim.failure).toBeUndefined()
+    }
+    expect((await b.readLive()).state.upgrades).toEqual([null, null, null])
+  })
+
   test('a majority replaces the roster with 11 seats, then 11 with 11, within the flat fee', async () => {
     const extra = Array.from({ length: 6 }, acct)
     const sp = await tx.suggested()
