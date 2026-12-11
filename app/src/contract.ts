@@ -27,7 +27,50 @@ export interface GateState {
   autoAttesters: string[]
   seen: bigint[] | null
   holds: Map<string, { target: Uint8Array; until: bigint }>
+  /** Pending upgrade decisions upg0 (the gate), upg1 (its registry), upg2 (renounce); null where none. */
+  upgrades: (PendingUpgrade | null)[]
   raw: Map<string, Uint8Array | bigint>
+}
+
+// ---- pending upgrade decisions (contract/upgrade.algo.ts): one 116-byte global per target ----
+// approval hash (32) | clear hash (32) | source commit (32) | extra pages | global uints | global byte slices |
+// format | ready time (8) | epoch (8). Hashes are SHA-512/256 over the program's 4,096-byte pages, not the
+// SHA-256 the release pins use.
+
+export const upgradeTargets = ['the gate', 'its delegation registry', 'renounce upgrades'] as const
+
+export interface PendingUpgrade {
+  target: number
+  approval: Uint8Array
+  clear: Uint8Array
+  commit: Uint8Array
+  pages: number
+  uints: number
+  slices: number
+  format: number
+  /** UNIX seconds from which anyone can carry it out, for 30 days. */
+  ready: bigint
+  /** The key epoch it was approved under; a later epoch voids it. */
+  epoch: bigint
+}
+
+/** Seconds after the ready time during which an approved upgrade can be carried out. */
+export const upgradeWindow = 2_592_000n
+
+export function decodeUpgrade(target: number, v: Uint8Array): PendingUpgrade | null {
+  if (v.length !== 116) return null
+  return {
+    target,
+    approval: v.slice(0, 32),
+    clear: v.slice(32, 64),
+    commit: v.slice(64, 96),
+    pages: v[96] ?? 0,
+    uints: v[97] ?? 0,
+    slices: v[98] ?? 0,
+    format: v[99] ?? 0,
+    ready: u64(v, 100),
+    epoch: u64(v, 108),
+  }
 }
 
 type Arc56State = { state: { keys: { global: Record<string, { key: string }> } } }
@@ -71,7 +114,11 @@ export function decodeGlobal(params: AppParams, arc?: unknown): GateState {
       holds.set(address(k.slice(1)), { target: v.slice(0, 32), until: u64(v, 32) })
     }
   }
-  return { named, seats, ballots, autoAttesters, seen, holds, raw }
+  const upgrades = [0, 1, 2].map((t) => {
+    const v = raw.get(toB64(utf8(`upg${t}`)))
+    return v instanceof Uint8Array ? decodeUpgrade(t, v) : null
+  })
+  return { named, seats, ballots, autoAttesters, seen, holds, upgrades, raw }
 }
 
 export function guardian(s: GateState): string | null {
@@ -100,36 +147,80 @@ export function ballot(v: Uint8Array | null | undefined): Ballot | null {
 const methodNames = new Set((arc56 as unknown as { methods: { name: string }[] }).methods.map((m) => m.name))
 export const hasMethod = (name: string): boolean => methodNames.has(name)
 
-// Boxes (contract/updater.algo.ts, calendar.algo.ts): "t" ‖ target → approval txid ‖ manifest; "H" ‖ target → 40-byte
-// entries (address ‖ until round), never removed, an ended hold has until ≤ the round it ended; "calendar" → 25 hour
-// rows. lib/booking.sh reads the same boxes.
+// Boxes (contract/updater.algo.ts, calendar.algo.ts): "t" ‖ target → the approved release; "H" ‖ target → 40-byte
+// entries (address ‖ until round), never removed, an ended hold has until ≤ the round it ended; "e" ‖ target → the
+// early record; "calendar" → 25 hour rows. lib/booking.sh and lib/releases.sh read the same boxes.
 export const releaseKey = (target: Uint8Array): Uint8Array => concat([utf8('t'), target])
 export const holdKey = (target: Uint8Array): Uint8Array => concat([utf8('H'), target])
+export const earlyKey = (target: Uint8Array): Uint8Array => concat([utf8('e'), target])
 export const calendarKey = utf8('calendar')
-// Release proposals (gates with proposeRelease): "p" ‖ manifest digest → itob(major) ‖ itob(minor) ‖ itob(patch) ‖
-// 1 to 8 raw algod digests. Written once, never changed or deleted. lib/ledger.sh check_proposal reads the same box.
-export const proposalKey = (manifest: Uint8Array): Uint8Array => concat([utf8('p'), manifest])
+
+// ---- release flags (GOVERNANCE.md "Flags and platform masks") ----
+// Whoever creates a proposal sets them; they are part of its box name, of every approve and reject ballot, and of the
+// approved release. Bits 3 to 7 are 0; binary-only needs critical, so 4 and 6 are invalid.
+export const CRITICAL = 1
+export const CONSENSUS = 2
+export const BINARY_ONLY = 4
+
+export const validFlags = (f: number): boolean => Number.isInteger(f) && f >= 0 && f <= 7 && f !== 4 && f !== 6
+
+/** The flags as the page names them, e.g. ["critical", "consensus upgrade"]. */
+export function flagNames(f: number): string[] {
+  const out: string[] = []
+  if (f & CRITICAL) out.push('critical')
+  if (f & CONSENSUS) out.push('consensus upgrade')
+  if (f & BINARY_ONLY) out.push('binary-only release, source code delayed')
+  return out
+}
+export const flagText = (f: number | null): string => (f === null ? '' : flagNames(f).join(', ') || 'no flags')
+
+// Release proposals: "p" ‖ manifest digest ‖ flags byte → itob(major) ‖ itob(minor) ‖ itob(patch) ‖ 1 to 8 raw
+// algod digests ‖ one 8-byte platform mask per digest. Written once, never changed or deleted; the same manifest may
+// be proposed once per flags value. Programs before release tiers wrote "p" ‖ manifest → version ‖ digests (no flags,
+// no masks); the name length tells the two apart (a value length cannot). lib/ledger.sh check_proposal reads the box.
+export const proposalKey = (manifest: Uint8Array, flags: number): Uint8Array =>
+  concat([utf8('p'), manifest, Uint8Array.of(flags)])
 
 export interface ReleaseProposal {
   manifest: Uint8Array
+  /** The proposal's release flags; null on a program before release tiers. */
+  flags: number | null
   /** "major.minor.patch", as the node compares it with the manifest entry's version. */
   version: string
   digests: Uint8Array[]
+  /** Platform mask per digest (bit i = platform_index i of release-sources.json); empty before release tiers. */
+  masks: bigint[]
 }
 
 export function decodeProposal(name: Uint8Array, value: Uint8Array): ReleaseProposal | null {
-  const n = (value.length - 24) / 32
-  if (name.length !== 33 || name[0] !== 0x70 || !Number.isInteger(n) || n < 1 || n > 8) return null
+  if (name[0] !== 0x70 || (name.length !== 33 && name.length !== 34)) return null
+  const tiers = name.length === 34
+  const n = (value.length - 24) / (tiers ? 40 : 32)
+  if (!Number.isInteger(n) || n < 1 || n > 8) return null
+  const flags = tiers ? (name[33] as number) : null
+  if (flags !== null && flags > 7) return null
   const version = [0, 8, 16].map((at) => u64(value, at).toString()).join('.')
   const digests = Array.from({ length: n }, (_, i) => value.slice(24 + 32 * i, 56 + 32 * i))
-  return { manifest: name.slice(1), version, digests }
+  const masks = tiers ? Array.from({ length: n }, (_, i) => u64(value, 24 + 32 * n + 8 * i)) : []
+  return { manifest: name.slice(1, 33), flags, version, digests, masks }
 }
+
+/** One proposal of a manifest: manifest digest and flags, as the gate keys it (hex ‖ ":" ‖ flags). */
+export const bundleId = (manifest: Uint8Array | string, flags: number | null): string =>
+  `${typeof manifest === 'string' ? manifest : hex(manifest)}:${flags ?? ''}`
 
 /** Orders "major.minor.patch" strings newest first (numeric per part). */
 export const newerFirst = (a: string, b: string): number => b.localeCompare(a, 'en', { numeric: true })
 
-/** Deposit the gate charges for a proposal of `count` digests (paid in the payment just before the call). */
-export const proposalDeposit = (count: number): number => 2500 + 400 * (57 + 32 * count)
+/** Rent of a new early record (e ‖ digest, 43 bytes), charged by a binary-only proposal, a hold or a first vouch. */
+export const earlyRent = 2500 + 400 * 76
+
+/**
+ * Deposit the gate charges for a proposal of `count` digests (paid in the payment just before the call); a binary-only
+ * proposal adds the early-record rent for each listed digest that has no early record yet (`newEarly`).
+ */
+export const proposalDeposit = (count: number, newEarly = 0): number =>
+  2500 + 400 * (58 + 40 * count) + newEarly * earlyRent
 
 export interface ReleaseBox {
   target: Uint8Array
@@ -137,12 +228,72 @@ export interface ReleaseBox {
   approvalId: Uint8Array
   approvalTx: string
   manifest: Uint8Array
+  /** Release tiers (97-byte box): the approved flags, version and the target's platform mask; null before. */
+  flags: number | null
+  version: string | null
+  mask: bigint | null
 }
 
 export function decodeReleaseBox(name: Uint8Array, value: Uint8Array): ReleaseBox | null {
-  if (name.length !== 33 || name[0] !== 0x74 || value.length !== 64) return null
+  if (name.length !== 33 || name[0] !== 0x74 || (value.length !== 64 && value.length !== 97)) return null
   const approvalId = value.slice(0, 32)
-  return { target: name.slice(1), approvalId, approvalTx: base32nopad.encode(approvalId), manifest: value.slice(32) }
+  const tiers = value.length === 97
+  return {
+    target: name.slice(1),
+    approvalId,
+    approvalTx: base32nopad.encode(approvalId),
+    manifest: value.slice(32, 64),
+    flags: tiers ? (value[64] as number) : null,
+    version: tiers ? [65, 73, 81].map((at) => u64(value, at).toString()).join('.') : null,
+    mask: tiers ? u64(value, 89) : null,
+  }
+}
+
+// ---- early record "e" ‖ digest (43 bytes, never deleted): manifest of the first vouch (32) | its flags | vouch bits
+// (bit i = automated attester slot i) | marks (bit 0 blocked, bit 1 binary-only) | attester generation (8) ----
+
+export interface EarlyRecord {
+  target: Uint8Array
+  /** All zero for a record a block created before any vouch. */
+  manifest: Uint8Array
+  flags: number
+  vouches: number[]
+  blocked: boolean
+  binaryOnly: boolean
+  generation: bigint
+}
+
+export function decodeEarly(name: Uint8Array, value: Uint8Array): EarlyRecord | null {
+  if (name.length !== 33 || name[0] !== 0x65 || value.length !== 43) return null
+  const bits = value[33] as number
+  const marks = value[34] as number
+  return {
+    target: name.slice(1),
+    manifest: value.slice(0, 32),
+    flags: value[32] as number,
+    vouches: [0, 1, 2, 3, 4].filter((i) => (bits >> i) & 1),
+    blocked: (marks & 1) !== 0,
+    binaryOnly: (marks & 2) !== 0,
+    generation: u64(value, 35),
+  }
+}
+
+/** What the gate's approval() decides for an early booking of a release with no approval yet. */
+export type EarlyState =
+  | { kind: 'none' }
+  | { kind: 'blocked'; binaryOnly: boolean }
+  | { kind: 'open' | 'closed'; vouches: number; needed: number; reason?: string }
+
+export function earlyState(r: EarlyRecord | null | undefined, early: bigint, generation: bigint): EarlyState {
+  if (!r) return { kind: 'none' }
+  if (r.blocked) return { kind: 'blocked', binaryOnly: r.binaryOnly }
+  const vouches = r.generation === generation ? r.vouches.length : 0
+  const needed = Number(early)
+  if (early === 0n) return { kind: 'closed', vouches, needed, reason: 'the early path is off' }
+  if (r.generation !== generation) return { kind: 'closed', vouches, needed, reason: 'new attester set' }
+  return vouches >= needed
+    ? { kind: 'open', vouches, needed }
+    : { kind: 'closed', vouches, needed, reason: 'too few vouches' }
 }
 
 export interface HoldEntry {

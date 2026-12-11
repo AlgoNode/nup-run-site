@@ -23,6 +23,10 @@ await Bun.write(
   `${JSON.stringify({ name, methods, state, events, structs, sourceInfo })}\n`,
 )
 await Bun.write(join(out, 'contract-pins.json'), Bun.file(join(release, 'lib', 'contract-pins.json')))
+// Platform masks of release proposals: bit i is the platform with platform_index i in the release's whitelist
+// (GOVERNANCE.md "Flags and platform masks"). Only that map is copied; an older release without it gets {}.
+const sources = await Bun.file(join(release, 'release-sources.json')).json()
+await Bun.write(join(out, 'platform-index.json'), `${JSON.stringify(sources.platform_index ?? {})}\n`)
 // Delegation: the registry pins and the escrow template the CLI compiles (lib/delegation.sh compile_delegation).
 await Bun.write(join(out, 'delegation-pins.json'), Bun.file(join(release, 'lib', 'delegation-pins.json')))
 await Bun.write(join(out, 'escrow.teal'), Bun.file(join(release, 'contract', 'delegation', 'escrow.teal')))

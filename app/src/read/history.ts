@@ -5,7 +5,8 @@
 // Loaded lazily (algosdk) after the status has rendered.
 import { sha256 } from '@noble/hashes/sha2.js'
 import algosdk from 'algosdk'
-import { concat, hex, itob } from '../chain'
+import { concat, hex, itob, u64 } from '../chain'
+import { bundleId, flagText, upgradeTargets } from '../contract'
 import arc56 from '../generated/Updater.arc56.json'
 import { type DecodedEvent, eventDecoder } from '../tx'
 import type { GateCall } from './source'
@@ -97,6 +98,8 @@ export interface Proposal {
   /** Release digests (hex) for approveRelease, removeRelease and reject. */
   target?: string
   manifest?: string
+  /** The voted bundle's release flags (approveRelease and reject on release-tiers programs). */
+  flags?: number
   parts: Part[]
   firstRound: number
   decided?: { round: number; txid: string }
@@ -109,6 +112,8 @@ export interface Attestation {
   automated: boolean
   target: string
   manifest: string
+  /** The bundle's flags the attestation names (release-tiers programs). */
+  flags?: number
   verdict: number
   report: string
 }
@@ -122,21 +127,27 @@ export interface ProposedEvent {
   version: string
   manifest: string
   digests: string[]
+  /** Release flags and platform masks per digest (release-tiers programs; masks empty before). */
+  flags: number | null
+  masks: bigint[]
 }
 
 export interface Model {
   items: HistoryItem[]
   proposals: Map<string, Proposal>
   attestations: Attestation[]
-  /** Release proposals by manifest (hex), from their ReleaseProposed events. */
+  /** Release bundles by bundleId (manifest hex and flags), from their ReleaseProposed events. */
   released: Map<string, ProposedEvent>
-  /** Release decisions by target digest (hex): the latest approval. */
-  approvals: Map<string, { round: number; txid: string; sequence: bigint; manifest: string }>
+  /** Release decisions by target digest (hex): the latest approval and the flags it carried. */
+  approvals: Map<string, { round: number; txid: string; sequence: bigint; manifest: string; flags?: number }>
   /** Calls whose method the ARC-56 does not know (another program's). */
   unknown: number
 }
 
 const h = (v: Value | undefined): string => (v instanceof Uint8Array ? hex(v) : '')
+const flagsOf = (v: Value | undefined): number | undefined =>
+  typeof v === 'bigint' || typeof v === 'number' ? Number(v) : undefined
+const withFlags = (f: number | undefined): string => (f === undefined ? '' : ` (${flagText(f)})`)
 const n = (v: Value | undefined): bigint => (typeof v === 'bigint' ? v : BigInt(Number(v ?? 0)))
 const addrs = (v: Value | undefined): Part[] =>
   Array.isArray(v) ? v.flatMap((a, i) => [...(i ? [', '] : []), { addr: String(a) }]) : []
@@ -149,7 +160,17 @@ export function describe(method: string, args: Value[]): Part[] {
       return [`propose release ${n(args[0])}.${n(args[1])}.${n(args[2])} (${d} digest${d === 1 ? '' : 's'})`]
     }
     case 'approveRelease':
-      return ['approve release ', { target: h(args[1]) }]
+      return ['approve release ', { target: h(args[1]) }, withFlags(flagsOf(args[3]))]
+    case 'approveUpgrade': {
+      const t = Number(n(args[1]))
+      return t === 2
+        ? ['give up contract upgrades for good']
+        : [
+            `upgrade ${upgradeTargets[t] ?? `target ${t}`} to approval program ${h(args[2]).slice(0, 12)}… (format ${n(args[8])})`,
+          ]
+    }
+    case 'cancelUpgrade':
+      return [`cancel the pending upgrade of ${upgradeTargets[Number(n(args[1]))] ?? 'an unknown target'}`]
     case 'removeRelease':
       return ['remove release ', { target: h(args[1]) }]
     case 'replaceAdmins':
@@ -166,7 +187,11 @@ export function describe(method: string, args: Value[]): Part[] {
       return [`hold length ${n(args[1]).toLocaleString('en')} rounds`]
     case 'setAutoAttesters':
       return Array.isArray(args[1]) && args[1].length
-        ? ['automated attesters: ', ...addrs(args[1])]
+        ? [
+            'automated attesters: ',
+            ...addrs(args[1]),
+            ...(args[2] === undefined ? [] : [`; ${n(args[2])} vouch${n(args[2]) === 1n ? '' : 'es'} open early`]),
+          ]
         : ['no automated attesters']
     case 'resume':
       return ['resume installations']
@@ -175,11 +200,21 @@ export function describe(method: string, args: Value[]): Part[] {
   }
 }
 
-/** sha256(approveRelease selector ‖ sequence ‖ target ‖ manifest): what a reject ballot stands against. */
-export function releaseBallot(abi: Abi, sequence: bigint, target: Uint8Array, manifest: Uint8Array): string {
+/**
+ * sha256(approveRelease selector ‖ sequence ‖ target ‖ manifest ‖ flags byte): what a reject ballot stands against.
+ * `flags` is undefined for programs before release tiers, whose ballots carry no flags.
+ */
+export function releaseBallot(
+  abi: Abi,
+  sequence: bigint,
+  target: Uint8Array,
+  manifest: Uint8Array,
+  flags?: number,
+): string {
   const sel = abi.selector('approveRelease')
   if (!sel) return ''
-  return hex(sha256(concat([sel, itob(sequence), target, manifest])))
+  const tail = flags === undefined ? [] : [Uint8Array.of(flags)]
+  return hex(sha256(concat([sel, itob(sequence), target, manifest, ...tail])))
 }
 
 const decisions = new Set([
@@ -192,6 +227,8 @@ const decisions = new Set([
   'HoldRoundsChanged',
   'AutoAttestersChanged',
   'Resumed',
+  'UpgradeApproved',
+  'UpgradeCancelled',
 ])
 
 /** Derives the history model from calls in any order (deduplicated by transaction id). */
@@ -233,6 +270,7 @@ export function derive(input: GateCall[], abi: Abi): Model {
         args,
         target: release ? h(args[1]) : undefined,
         manifest: method === 'approveRelease' ? h(args[2]) : undefined,
+        flags: method === 'approveRelease' ? flagsOf(args[3]) : undefined,
         parts: describe(method, args),
         firstRound: c.round,
       }
@@ -273,12 +311,16 @@ export function derive(input: GateCall[], abi: Abi): Model {
         case 'Rejected': {
           const target = v[2] as Uint8Array
           const manifest = v[3] as Uint8Array
-          const ballot = releaseBallot(abi, n(v[0]), target, manifest)
-          lastVote.set(n(v[1]), proposal(c, ballot, n(v[0]), 'approveRelease', [n(v[0]), target, manifest]))
-          item(c, 'reject', [`Seat ${n(v[1])} voted reject `, { target: hex(target) }, ` at sequence ${n(v[0])}`], {
-            target: hex(target),
-            manifest: hex(manifest),
-          })
+          const flags = flagsOf(v[4])
+          const ballot = releaseBallot(abi, n(v[0]), target, manifest, flags)
+          const args = flags === undefined ? [n(v[0]), target, manifest] : [n(v[0]), target, manifest, BigInt(flags)]
+          lastVote.set(n(v[1]), proposal(c, ballot, n(v[0]), 'approveRelease', args))
+          item(
+            c,
+            'reject',
+            [`Seat ${n(v[1])} voted reject `, { target: hex(target) }, withFlags(flags), ` at sequence ${n(v[0])}`],
+            { target: hex(target), manifest: hex(manifest) },
+          )
           break
         }
         case 'Held':
@@ -316,6 +358,7 @@ export function derive(input: GateCall[], abi: Abi): Model {
             manifest: h(v[3]),
             verdict: Number(n(v[4])),
             report: h(v[5]),
+            ...(c.method === 'attestRelease' && flagsOf(c.args[2]) !== undefined && { flags: flagsOf(c.args[2]) }),
           }
           model.attestations.push(a)
           item(
@@ -334,6 +377,8 @@ export function derive(input: GateCall[], abi: Abi): Model {
         }
         case 'ReleaseProposed': {
           const d = v[6] instanceof Uint8Array ? v[6] : new Uint8Array()
+          const mk = v[8] instanceof Uint8Array ? v[8] : new Uint8Array()
+          const flags = flagsOf(v[7]) ?? null
           const p: ProposedEvent = {
             round: c.round,
             txid: c.txid,
@@ -342,21 +387,42 @@ export function derive(input: GateCall[], abi: Abi): Model {
             version: `${n(v[2])}.${n(v[3])}.${n(v[4])}`,
             manifest: h(v[5]),
             digests: Array.from({ length: d.length / 32 }, (_, i) => hex(d.slice(32 * i, 32 * i + 32))),
+            flags,
+            masks: Array.from({ length: mk.length / 8 }, (_, i) => u64(mk, 8 * i)),
           }
-          model.released.set(p.manifest, p)
+          model.released.set(bundleId(p.manifest, flags), p)
           item(
             c,
             'propose',
             [
               { addr: p.by },
               p.automated ? ' (automated attester) proposed ' : ' proposed ',
-              `release ${p.version}: `,
+              `release ${p.version}${flags === null ? '' : ` with ${flagText(flags)}`}: `,
               ...p.digests.flatMap((t, i): Part[] => [...(i ? [', '] : []), { target: t }]),
             ],
             { manifest: p.manifest },
           )
           break
         }
+        case 'EarlyVouched':
+          item(c, 'vouch', [`Automated attester u${n(v[2])} vouched for an early install of `, { target: h(v[0]) }], {
+            target: h(v[0]),
+            manifest: h(v[1]),
+          })
+          break
+        case 'EarlyBlocked':
+          item(c, 'early-block', ['The early path of ', { target: h(v[0]) }, ' is closed for good'], {
+            target: h(v[0]),
+          })
+          break
+        case 'Upgraded':
+          item(c, 'upgrade', [
+            `The gate was upgraded to approval program ${h(v[0]).slice(0, 12)}… (format ${n(v[3])}, source ${h(v[2]).slice(0, 12)}…)`,
+          ])
+          break
+        case 'Renounced':
+          item(c, 'renounce', ['Contract upgrades were given up for good'])
+          break
         case 'Paused':
           item(c, 'pause', [{ addr: String(v[1]) }, ` paused installations (cycle ${n(v[0])})`])
           break
@@ -366,7 +432,13 @@ export function derive(input: GateCall[], abi: Abi): Model {
             if (voted) voted.decided = { round: c.round, txid: c.txid }
             const about = e.name === 'ReleaseApproved' ? { target: h(v[1]), manifest: h(v[2]) } : voted
             if (e.name === 'ReleaseApproved')
-              model.approvals.set(h(v[1]), { round: c.round, txid: c.txid, sequence: seq, manifest: h(v[2]) })
+              model.approvals.set(h(v[1]), {
+                round: c.round,
+                txid: c.txid,
+                sequence: seq,
+                manifest: h(v[2]),
+                ...(flagsOf(v[3]) !== undefined && { flags: flagsOf(v[3]) }),
+              })
             if (e.name === 'ReleaseRemoved') model.approvals.delete(h(v[1]))
             item(
               c,

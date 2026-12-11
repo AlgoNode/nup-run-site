@@ -1,11 +1,13 @@
 // Booking and cancellation groups. The booking group is the one `updater.sh booking-request` writes
 // (lib/booking-request.sh): an optional permit deposit from B to the gate, then bookNative or bookReti with a flat fee
 // of 257 minimum fees and the same references, written as one access list in the same order. Like goal, each
-// transaction carries a random 8-byte note and the application call omits the genesis ID.
+// transaction carries a random 8-byte note and the application call omits the genesis ID. On a release-tiers gate the
+// call also takes the booking mode (0 normal, 1 early, 2 binary-only with acknowledgement), which the gate stores as
+// the permit's kind byte.
 // Loaded lazily with the actions: this module pulls in algosdk through tx.ts.
 import algosdk from 'algosdk'
 import { concat, equal } from '../chain'
-import { calendarBytes, calendarKey, releaseKey } from '../contract'
+import { BINARY_ONLY, calendarBytes, calendarKey, earlyKey, releaseKey } from '../contract'
 import { call, group, payment } from '../tx'
 import type { Chain, Node, Release } from './find'
 import { live } from './find'
@@ -33,7 +35,12 @@ export interface BookingInput {
   /** Permit storage deposit (0 when the permit exists and is reused). */
   deposit: number
   minFee: number
+  /** Release tiers: the booking mode; null on a gate before release tiers (no mode argument). */
+  mode: BookingMode | null
 }
+
+/** 0 normal, 1 early (no majority approval, open by automated vouches), 2 binary-only with acknowledgement. */
+export type BookingMode = 0 | 1 | 2
 
 const randomNote = (): Uint8Array => crypto.getRandomValues(new Uint8Array(8))
 
@@ -46,7 +53,14 @@ export function bookingGroup(
   const gateAddress = algosdk.getApplicationAddress(i.gate).toString()
   const n = notes ?? [randomNote(), randomNote()]
   const release = [i.target, i.approvalId, i.consent, BigInt(i.expiry)]
-  const own = [releaseKey(i.target), i.key, receiptKey(i.key), calendarKey].map((name) => ({ appId: i.gate, name }))
+  const mode = i.mode === null ? [] : [i.mode]
+  // The CLI's order: before release tiers the release box first; with them the permit, receipt, calendar, the early
+  // record of an early booking, then the release box.
+  const names =
+    i.mode === null
+      ? [releaseKey(i.target), i.key, receiptKey(i.key), calendarKey]
+      : [i.key, receiptKey(i.key), calendarKey, ...(i.mode === 1 ? [earlyKey(i.target)] : []), releaseKey(i.target)]
+  const own = names.map((name) => ({ appId: i.gate, name }))
   const grantBoxes = i.grants.map((name) => ({ appId: i.delegation, name }))
   const app = i.reti_
     ? call(
@@ -59,6 +73,7 @@ export function bookingGroup(
             i.reti_.slots,
             i.grants[0] as Uint8Array,
             i.requested,
+            ...mode,
           ],
           sender: i.delegate,
           accounts: i.accounts,
@@ -74,7 +89,7 @@ export function bookingGroup(
     : call(
         {
           method: 'bookNative',
-          args: [...release, concat(i.members), concat(i.grants), i.requested],
+          args: [...release, concat(i.members), concat(i.grants), i.requested, ...mode],
           sender: i.delegate,
           accounts: i.accounts,
           apps: [i.delegation],
@@ -96,6 +111,14 @@ export interface BookingChoice {
   release: Release
   expiry: number
   requested: bigint
+  /** Release tiers: 2 only with the delegate's acknowledgement of a binary-only release; early follows the release. */
+  acknowledged?: boolean
+}
+
+/** The mode a release needs: early when not approved, 2 for an approved binary-only release, otherwise 0. */
+export function bookingMode(r: Release): BookingMode {
+  if (r.early) return 1
+  return r.flags !== null && r.flags & BINARY_ONLY ? 2 : 0
 }
 
 /** Checks what the CLI and the gate check before a booking, and returns the group's inputs. */
@@ -106,8 +129,13 @@ export function bookingInput(chain: Chain, node: Node, c: BookingChoice, minFee:
   }
   programCheck(chain)
   if (gate.cycle % 2n === 1n) refuse('the gate is paused: no bookings until governance resumes it')
-  if (!chain.releases.some((r) => r.approvalId.every((b, k) => b === c.release.approvalId[k])))
+  const mode = gate.tiers ? bookingMode(c.release) : null
+  if (mode === 1) {
+    if (c.release.early?.kind !== 'open') refuse('release not open early')
+  } else if (!chain.releases.some((r) => !r.early && r.approvalId.every((b, k) => b === c.release.approvalId[k])))
     refuse('this release is not approved on the gate')
+  if (mode === 2 && !c.acknowledged)
+    refuse('binary-only release needs acknowledgement: the source code is not public yet, nobody can rebuild it')
   if (c.release.heldBy.length)
     refuse(
       `this release is on hold by ${c.release.heldBy.map((h) => h.holder).join(', ')} until round ${c.release.heldBy[0]?.until}`,
@@ -128,7 +156,8 @@ export function bookingInput(chain: Chain, node: Node, c: BookingChoice, minFee:
     else if (BigInt(c.expiry) > g.expiry)
       refuse(`booking would outlive grant ${algosdk.encodeAddress(g.id)} (expires round ${g.expiry})`)
   })
-  const reuse = node.permit !== null
+  // Release tiers charge the permit and its receipt while the receipt is absent; before, the permit while absent.
+  const reuse = gate.tiers ? node.receipt !== null : node.permit !== null
   return {
     kind: node.kind,
     gate: gate.id,
@@ -145,8 +174,9 @@ export function bookingInput(chain: Chain, node: Node, c: BookingChoice, minFee:
     grants: node.grants.map((g) => (g as NonNullable<typeof g>).id),
     key: node.key,
     reti_: node.reti && { validator: node.reti.validator, node: node.reti.node, slots: node.reti.slots },
-    deposit: reuse ? 0 : permitDeposit(node.kind, node.members.length),
+    deposit: reuse ? 0 : permitDeposit(node.kind, node.members.length, gate.tiers),
     minFee,
+    mode,
   }
 }
 
@@ -226,7 +256,7 @@ export function cancelInput(chain: Chain, node: Node, sender: string, minFee: nu
   programCheck(chain)
   const permit = node.permit
   if (!permit) throw new Refusal('this node has no booking to cancel')
-  const permitBytes = node.kind === 'reti' ? 288 : 200 + 32 * node.members.length
+  const permitBytes = (node.kind === 'reti' ? 288 : 200 + 32 * node.members.length) + (gate.tiers ? 1 : 0)
   const memberAddrs = node.members.map((m) => algosdk.encodeAddress(m))
   const base = {
     kind: node.kind,

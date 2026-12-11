@@ -4,7 +4,7 @@
 import algosdk from 'algosdk'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { hex, short } from '../chain'
-import { guardian, hasMethod, num } from '../contract'
+import { guardian, hasMethod, num, upgradeWindow } from '../contract'
 import { method } from '../tx'
 import { TxFlow } from '../ui/TxFlow'
 import { type Action, type ReleaseCheck, releaseCheck, review } from './build'
@@ -28,12 +28,20 @@ export default function Actions({ gate, round, releases, roles, address }: Props
   const paused = (num(gate, 'cycle') ?? 0n) % 2n === 1n
   const seat = roles.seat
   const pauser = seat !== null || guardian(gate) === address
+  // An approved renounce, ready and under the current keys: anyone may carry it out (renounce()).
+  const renounce = gate.upgrades[2]
+  const now = BigInt(Math.floor(Date.now() / 1000))
+  const renounceReady =
+    !!renounce &&
+    renounce.epoch === (num(gate, 'epoch') ?? 0n) &&
+    now >= renounce.ready &&
+    now <= renounce.ready + upgradeWindow
   return (
     <section className="panel gov-actions">
       {seat !== null && <ReleaseVote {...{ releases, round, address, seat, gate }} onAction={setAction} />}
       {seat !== null && <OtherMatters releases={releases} paused={paused} onAction={setAction} />}
       {(seat !== null || roles.auto) && hasMethod('proposeRelease') && (
-        <Propose address={address} automated={seat === null} />
+        <Propose address={address} seat={seat} gate={gate} releases={releases} />
       )}
       {action && (
         <div className="gov-flow">
@@ -66,6 +74,11 @@ export default function Actions({ gate, round, releases, roles, address }: Props
         {pauser && !paused && (
           <button type="button" className="btn btn-danger" onClick={() => setAction({ method: 'pause', args: [] })}>
             Pause installations now
+          </button>
+        )}
+        {renounceReady && (
+          <button type="button" className="btn btn-danger" onClick={() => setAction({ method: 'renounce', args: [] })}>
+            Carry out the approved renounce
           </button>
         )}
       </div>
@@ -119,7 +132,11 @@ function ReleaseVote({
   const myHold = pointer && pointer.until > BigInt(round) ? pointer : null
   const holdLength = num(gate, 'holdRounds')
   const blocker = current?.others[0]
-  const release = picked?.manifest ? { target: picked.target, manifest: picked.manifest } : null
+  // Votes about a release name its bundle: manifest and release flags.
+  const release =
+    picked?.manifest && picked.flags !== null
+      ? { target: picked.target, manifest: picked.manifest, flags: picked.flags }
+      : null
   const vote = (m: string, args: algosdk.ABIValue[]) =>
     onAction({ method: m, args, release: release ?? (picked ? { target: picked.target } : undefined) })
   const holderName = (a: string) => {
@@ -139,7 +156,7 @@ function ReleaseVote({
           className="btn btn-primary"
           disabled={!release || !!blocker || pending}
           title={pending ? 'Reading the hold table' : undefined}
-          onClick={() => release && vote('approveRelease', [release.target, release.manifest])}
+          onClick={() => release && vote('approveRelease', [release.target, release.manifest, release.flags])}
         >
           Approve
         </button>
@@ -148,7 +165,7 @@ function ReleaseVote({
             type="button"
             className="btn"
             disabled={!release}
-            onClick={() => release && vote('reject', [release.target, release.manifest])}
+            onClick={() => release && vote('reject', [release.target, release.manifest, release.flags])}
           >
             Reject
           </button>
@@ -180,7 +197,7 @@ function ReleaseVote({
           <button
             type="button"
             className="link"
-            onClick={() => vote('approveRelease', [release.target, release.manifest])}
+            onClick={() => vote('approveRelease', [release.target, release.manifest, release.flags])}
           >
             Simulate it anyway
           </button>
@@ -209,6 +226,9 @@ const bounds: Record<string, [bigint, bigint]> = {
   'setSmallPolicy.threshold': [1n, 100_000n],
   'setGrowthReserve.basisPoints': [0n, 10_000n],
   'setHoldRounds.rounds': [1300n, 216_000n],
+  'setAutoAttesters.early': [0n, 5n],
+  'approveUpgrade.target': [0n, 2n],
+  'cancelUpgrade.target': [0n, 2n],
 }
 const labels: Record<string, string> = {
   removeRelease: 'Remove release',
@@ -219,6 +239,8 @@ const labels: Record<string, string> = {
   setSmallPolicy: 'Set small-validator policy',
   setGrowthReserve: 'Set growth reserve',
   resume: 'Resume installations',
+  approveUpgrade: 'Approve a contract upgrade',
+  cancelUpgrade: 'Cancel a pending upgrade',
 }
 const hints: Record<string, string> = {
   'replaceAdmins.admins':
@@ -227,6 +249,16 @@ const hints: Record<string, string> = {
   'setHoldRounds.rounds': '1,300 to 216,000 rounds (about 1 hour to 7 days); applies to later holds only.',
   'setSmallPolicy.threshold': 'Millionths of online stake: 10,000 is 1%.',
   'setGrowthReserve.basisPoints': 'Basis points: 500 is 5%.',
+  'setAutoAttesters.early':
+    'Automated vouches that open a release early, 0 to the number of keys; 0 closes the early path. A new set voids earlier vouches.',
+  'approveUpgrade.target': '0 the gate, 1 its delegation registry, 2 give up upgrades for good (every other field 0).',
+  'approveUpgrade.approval':
+    'SHA-512/256 over the 4,096-byte pages of the new approval program (GOVERNANCE.md "Upgrade step by step").',
+  'approveUpgrade.clear': 'The same hash of the new clear program.',
+  'approveUpgrade.commit': 'The source commit the programs were built from, 32 bytes.',
+  'approveUpgrade.pages': 'Extra program pages; 0 with the two sizes below keeps the sizes.',
+  'approveUpgrade.format': 'Interface number clients check; not 0 for targets 0 and 1.',
+  'cancelUpgrade.target': '0 the gate, 1 its delegation registry, 2 the pending renounce.',
 }
 
 /** Reads one field's text as the ABI value, or returns why it is not valid. */
@@ -242,8 +274,10 @@ function parseField(m: string, name: string, type: string, text: string): algosd
     return list
   }
   if (type === 'address') return algosdk.isValidAddress(text.trim()) ? text.trim() : 'not an address'
-  if (type === 'byte[32]') return parseDigest(text) ?? 'pick a release'
+  if (type === 'byte[32]')
+    return parseDigest(text) ?? (m === 'removeRelease' ? 'pick a release' : '32 bytes: 64 hex characters or base64')
   if (!/^\d+$/.test(text.trim())) return 'a whole number'
+  if (type === 'uint8' && BigInt(text.trim()) > 255n) return 'at most 255'
   const v = BigInt(text.trim())
   const b = bounds[`${m}.${name}`]
   return b && (v < b[0] || v > b[1]) ? `between ${b[0].toLocaleString('en')} and ${b[1].toLocaleString('en')}` : v
@@ -289,7 +323,7 @@ function OtherMatters({
       {fields.map((f, i) => {
         const name = f.name ?? ''
         const set = (v: string) => setValues((s) => ({ ...s, [name]: v }))
-        return String(f.type) === 'byte[32]' ? (
+        return String(f.type) === 'byte[32]' && m === 'removeRelease' ? (
           <ReleasePicker
             key={name}
             releases={releases}

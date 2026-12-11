@@ -94,10 +94,13 @@ export default function AttestForm({
       <button
         type="button"
         className="btn btn-primary"
-        disabled={!picked?.manifest || !report}
+        disabled={!picked?.manifest || picked.flags === null || !report}
         onClick={() => {
-          if (!picked?.manifest || !report) return
-          setAction({ method: 'attestRelease', args: [picked.target, picked.manifest, verdict, report] })
+          if (!picked?.manifest || picked.flags === null || !report) return
+          setAction({
+            method: 'attestRelease',
+            args: [picked.target, picked.manifest, picked.flags, verdict, report],
+          })
           setNonce((n) => n + 1)
         }}
       >

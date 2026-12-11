@@ -1,7 +1,7 @@
 // What the chain says about one node: members and their grants, delegate B, the Réti assignment, and its booking.
 import { address, equal, hex, short } from '../chain'
 import { type Chain, isSmall, live, type Node, shareText } from './find'
-import { smallMarker } from './layout'
+import { levelNames, permitKinds, smallMarker } from './layout'
 
 export function utcWindow(start: bigint, end: bigint): string {
   const d = (s: bigint) => new Date(Number(s) * 1000)
@@ -21,6 +21,7 @@ export function NodeCard({ chain, node }: { chain: Chain; node: Node }) {
         p.cycle !== gate.cycle && 'the gate was paused and resumed since; book again',
         !release && 'its release is no longer approved',
         release && !equal(release.approvalId, p.approvalId) && 'its release was approved again since; book again',
+        p.kind === 1 && release?.early === undefined && release && 'the majority approved it since; book it normally',
         p.until <= BigInt(gate.round) && 'its expiry round has passed',
       ].filter(Boolean)
     : []
@@ -81,10 +82,33 @@ export function NodeCard({ chain, node }: { chain: Chain; node: Node }) {
             ? 'small-validator start'
             : `${(Number(p.weight) / 10_000).toFixed(2)}% of online stake reserved`}{' '}
           · booking expires round {p.until.toLocaleString('en')}
+          {p.kind !== null && ` · ${permitKinds[p.kind] ?? `kind ${p.kind}`} booking`}
           {stale.length > 0 && ` · void: ${stale.join('; ')}`}
         </p>
       ) : (
         <p className="hint">No booking for this node on gate {gate.id}.</p>
+      )}
+      {gate.tiers && (
+        <p className="hint">
+          Automatic upgrades:{' '}
+          {node.level ? (
+            <>
+              level {node.level.level} ({levelNames[node.level.level] ?? 'unknown'}) · platform bit{' '}
+              {node.level.platform}
+              {node.level.declined.some((b) => b) && (
+                <>
+                  {' '}
+                  · declined <code title={hex(node.level.declined)}>{hex(node.level.declined).slice(0, 12)}…</code>
+                </>
+              )}
+              {node.level.lastApproval.some((b) => b) &&
+                ` · last automatic booking ${node.level.lastVersion} (cycle ${node.level.lastCycle})`}
+            </>
+          ) : (
+            'no level set (manual bookings only)'
+          )}
+          . Set or change it with <code>updater.sh set-level</code> on the node.
+        </p>
       )}
     </section>
   )

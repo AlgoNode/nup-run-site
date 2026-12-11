@@ -2,9 +2,19 @@
 // attestations, history lines), other open matters, and the rest of the history. Presentational only: the data comes
 // from the boxes (REST), the lazily loaded history chunk and read/versions.ts.
 import { type ReactNode, useState } from 'react'
-import { short } from '../chain'
+import { hex, short } from '../chain'
 import { cfg } from '../config'
-import type { Ballot, HoldEntry } from '../contract'
+import {
+  type Ballot,
+  BINARY_ONLY,
+  bundleId,
+  type EarlyState,
+  flagNames,
+  type HoldEntry,
+  type PendingUpgrade,
+  upgradeTargets,
+  upgradeWindow,
+} from '../contract'
 import type { Attestation, HistoryItem, Part, Proposal } from './history'
 import type { HistoryState } from './live'
 import type { Labels, ManifestRead } from './manifest'
@@ -178,6 +188,31 @@ const stateText: Record<DigestRow['state'], string> = {
   lapsed: 'not decided (ballots from earlier sequences)',
 }
 
+/** A bundle's release flags as badges; binary-only says what it means. */
+export function Flags({ flags }: { flags: number | null | undefined }) {
+  if (flags === null || flags === undefined) return null
+  const names = flagNames(flags)
+  if (!names.length) return <span className="badge">no flags</span>
+  return (
+    <>
+      {names.map((n) => (
+        <span key={n} className={n.startsWith('binary-only') ? 'badge badge-warn' : 'badge'}>
+          {n}
+        </span>
+      ))}
+    </>
+  )
+}
+
+const earlyText = (e: EarlyState): string =>
+  e.kind === 'blocked'
+    ? `early path closed for good${e.binaryOnly ? ' (binary-only)' : ''}`
+    : e.kind === 'open'
+      ? `open early: ${e.vouches} of ${e.needed} automated vouches`
+      : e.kind === 'closed'
+        ? `not open early: ${e.vouches} of ${e.needed} vouches${e.reason ? ` (${e.reason})` : ''}`
+        : ''
+
 function Digest({ d, props }: { d: DigestRow; props: PanelsProps }) {
   const { labels, seats, round } = props
   const m = labels.get(d.target)
@@ -188,8 +223,9 @@ function Digest({ d, props }: { d: DigestRow; props: PanelsProps }) {
         <strong>
           {m?.state === 'ok' ? m.platforms.join(', ') : 'algod'} <code title={d.target}>{d.target.slice(0, 12)}…</code>
         </strong>{' '}
-        <span className={badge}>{stateText[d.state]}</span>
+        <span className={badge}>{stateText[d.state]}</span> <Flags flags={d.flags} />
       </div>
+      {d.early && d.early.kind !== 'none' && <p className="hint">{earlyText(d.early)}</p>}
       <p className="hint">
         {d.manifest && (
           <>
@@ -225,8 +261,9 @@ function Digest({ d, props }: { d: DigestRow; props: PanelsProps }) {
 
 function ProposedBy({ p }: { p: ReleaseProposalRow }) {
   return (
-    <li>
-      Manifest <code title={p.manifest}>{p.manifest.slice(0, 8)}…</code> · {p.digests.length} digest
+    <li className="bundle">
+      {p.flags === null ? 'Manifest' : 'Bundle'} <code title={p.manifest}>{p.manifest.slice(0, 8)}…</code>{' '}
+      <Flags flags={p.flags} /> · {p.digests.length} digest
       {p.digests.length === 1 ? '' : 's'} ·{' '}
       {p.by ? (
         <>
@@ -237,6 +274,13 @@ function ProposedBy({ p }: { p: ReleaseProposalRow }) {
       ) : (
         <span className="hint">proposer not in the history read yet</span>
       )}
+      {p.flags !== null && p.flags & BINARY_ONLY ? (
+        <span className="hint">
+          {' '}
+          · Algorand's signed binaries, source code delayed: no early installs, validators book it with an
+          acknowledgement
+        </span>
+      ) : null}
     </li>
   )
 }
@@ -256,7 +300,7 @@ function Version({ g, props }: { g: VersionGroup; props: PanelsProps }) {
       {g.proposals.length > 0 && (
         <ul className="stale">
           {g.proposals.map((p) => (
-            <ProposedBy key={p.manifest} p={p} />
+            <ProposedBy key={bundleId(p.manifest, p.flags)} p={p} />
           ))}
         </ul>
       )}
@@ -360,6 +404,65 @@ export function History({ history, labels, round, onScan, grouped }: PanelsProps
           </button>
         </form>
       )}
+    </section>
+  )
+}
+
+/**
+ * Pending upgrade decisions (release-tiers programs): what the majority approved, when it can be carried out and
+ * whether a key change since voided it. Hashes are SHA-512/256 over 4,096-byte program pages (contract/upgrade.algo.ts).
+ */
+export function UpgradePanel(props: {
+  upgrades: (PendingUpgrade | null)[]
+  wait: bigint | null
+  epoch: bigint | null
+  renounced: boolean
+  format: bigint | null
+  now: number
+}) {
+  const { upgrades, wait, epoch, renounced, format, now } = props
+  const pending = upgrades.filter((u): u is PendingUpgrade => u !== null)
+  const t = BigInt(Math.floor(now))
+  return (
+    <section className="panel">
+      <h2>Contract upgrades</h2>
+      <p className="hint">
+        {renounced
+          ? 'Upgrades were given up for good: the gate keeps this program.'
+          : `A majority approves an upgrade (approveUpgrade); anyone can carry it out ${wait === null ? 'after the wait' : `${duration(Number(wait) / ROUND_SECONDS)} after the deciding vote`}, for 30 days, and only under the keys it was approved with. A cancel vote removes it.`}{' '}
+        Interface format {format === null ? '?' : String(format)} · key epoch {epoch === null ? '?' : String(epoch)}.
+      </p>
+      {!pending.length && <p className="hint">No upgrade is pending.</p>}
+      {pending.map((u) => {
+        const lapsed = epoch !== null && u.epoch !== epoch
+        const state = lapsed
+          ? 'void: approved before the keys changed'
+          : t < u.ready
+            ? `waiting, ready in ${duration(Number(u.ready - t) / ROUND_SECONDS)}`
+            : t <= u.ready + upgradeWindow
+              ? 'ready: anyone can carry it out'
+              : 'lapsed: not carried out within 30 days'
+        return (
+          <div className="proposal" key={u.target}>
+            <strong>
+              {u.target === 2 ? 'Renounce upgrades for good' : `Upgrade ${upgradeTargets[u.target] ?? u.target}`}
+            </strong>{' '}
+            <span className={lapsed ? 'badge badge-warn' : 'badge badge-accent'}>{state}</span>
+            {u.target !== 2 && (
+              <p className="hint">
+                approval program <code title={hex(u.approval)}>{hex(u.approval).slice(0, 12)}…</code> · clear{' '}
+                <code title={hex(u.clear)}>{hex(u.clear).slice(0, 12)}…</code> · source commit{' '}
+                <code title={hex(u.commit)}>{hex(u.commit).slice(0, 12)}…</code> · format {u.format} · pages {u.pages},{' '}
+                {u.uints} integers, {u.slices} byte slices (0 keeps the size)
+              </p>
+            )}
+            <p className="hint">
+              Ready {new Date(Number(u.ready) * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC · epoch{' '}
+              {String(u.epoch)}
+            </p>
+          </div>
+        )
+      })}
     </section>
   )
 }

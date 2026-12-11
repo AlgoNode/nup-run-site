@@ -7,9 +7,16 @@ import { application, boxValue, concat, equal, hex, itob, short, status, utf8 } 
 import { cfg } from '../config'
 import {
   activeHolds,
+  BINARY_ONLY,
+  CRITICAL,
+  decodeEarly,
   decodeGlobal,
   decodeHoldTable,
   decodeReleaseBox,
+  type EarlyRecord,
+  earlyKey,
+  earlyRent,
+  flagText,
   type GateState,
   type HoldEntry,
   hasMethod,
@@ -18,6 +25,7 @@ import {
   proposalDeposit,
   proposalKey,
   releaseKey,
+  validFlags,
 } from '../contract'
 import { needed } from '../read/tally'
 import { algod, appAddress, call, group, method, payment, suggested } from '../tx'
@@ -52,7 +60,14 @@ export async function holdTable(target: Uint8Array): Promise<HoldEntry[] | null>
 export const holdDeposit = (tableExists: boolean): number => (tableExists ? 400 * 40 : 2500 + 400 * (33 + 40))
 const holdTableMax = 1280 / 40
 
-/** Approved releases from the gate's t<target> boxes (value: approval txid ‖ manifest digest). */
+/** The early record e<target>; null when the box does not exist. */
+export async function earlyRecord(target: Uint8Array): Promise<EarlyRecord | null> {
+  const value = await boxValue(cfg.appId, earlyKey(target))
+  return value && decodeEarly(earlyKey(target), value)
+}
+const earlyExists = async (target: Uint8Array) => (await boxValue(cfg.appId, earlyKey(target))) !== null
+
+/** Approved releases from the gate's t<target> boxes (approval txid ‖ manifest digest ‖ flags, version, mask). */
 export async function approvedReleases(): Promise<KnownRelease[]> {
   const { boxes } = await algod.getApplicationBoxes(cfg.appId).do()
   const names = boxes.map((b) => b.name).filter((n) => n.length === 33 && n[0] === 0x74)
@@ -60,7 +75,7 @@ export async function approvedReleases(): Promise<KnownRelease[]> {
     names.map(async (n) => {
       const { value } = await algod.getApplicationBoxByName(cfg.appId, n).do()
       const r = decodeReleaseBox(n, value)
-      return r && { target: r.target, manifest: r.manifest, approved: true }
+      return r && { target: r.target, manifest: r.manifest, flags: r.flags, approved: true }
     }),
   ).then((rs) => rs.filter((r) => r !== null))
 }
@@ -94,10 +109,11 @@ export function ballot(appArgs: Uint8Array[], payload?: Uint8Array): Uint8Array 
   return sha256(concat(payload ? [appArgs[0] as Uint8Array, appArgs[1] as Uint8Array, payload] : appArgs))
 }
 
-export function releaseBallot(sequence: bigint, target: Uint8Array, manifest: Uint8Array): Uint8Array {
+/** The approveRelease ballot: sha256(selector ‖ itob(sequence) ‖ target ‖ manifest ‖ flags byte). */
+export function releaseBallot(sequence: bigint, target: Uint8Array, manifest: Uint8Array, flags: number): Uint8Array {
   const m = method('approveRelease')
   if (!m) throw new Error('no approveRelease in this release')
-  return ballot([m.getSelector(), itob(sequence), target, manifest])
+  return ballot([m.getSelector(), itob(sequence), target, manifest, Uint8Array.of(flags)])
 }
 
 export interface Tally {
@@ -128,7 +144,7 @@ export interface Action {
   method: string
   args: algosdk.ABIValue[]
   /** The release a sequence-only vote (abstain, withdraw) or a hold is about, for the tally shown. */
-  release?: { target: Uint8Array; manifest?: Uint8Array }
+  release?: { target: Uint8Array; manifest?: Uint8Array; flags?: number }
 }
 
 export interface Review {
@@ -152,7 +168,7 @@ export async function review(
 
 // Votes about releases end the caller's running hold, so they must reference its hold table.
 const endsHoldMethods = ['approveRelease', 'reject', 'withdrawVote', 'hold']
-const lightMethods = ['abstain', 'checkIn', 'pause', 'attestRelease']
+const lightMethods = ['abstain', 'checkIn', 'pause', 'attestRelease', 'renounce']
 const roundsText = (r: bigint) => {
   const h = (Number(r) * 2.8) / 3600
   return h < 1
@@ -176,6 +192,8 @@ export async function build(a: Action, sender: string): Promise<Review> {
   const arg = (name: string) => args[m.args.findIndex((x) => x.name === name)] as Uint8Array | undefined
   const target = arg('target') ?? a.release?.target
   const manifest = arg('manifest') ?? a.release?.manifest
+  const at = m.args.findIndex((x) => x.name === 'flags')
+  const flags = at >= 0 ? Number(args[at]) : a.release?.flags
   const holds = hasMethod('hold')
   const seat = state.seats.indexOf(sender)
   const rows: [string, string][] = [
@@ -190,9 +208,18 @@ export async function build(a: Action, sender: string): Promise<Review> {
   const boxes: Uint8Array[] = []
   if (target && (a.method === 'approveRelease' || a.method === 'removeRelease')) boxes.push(releaseKey(target))
   if (holds && target && ['approveRelease', 'reject', 'hold'].includes(a.method)) boxes.push(holdKey(target))
-  // Gates with proposals: approveRelease reads the manifest's proposal, proposeRelease writes it.
-  if (proposals && manifest && ['approveRelease', 'proposeRelease'].includes(a.method))
-    boxes.push(proposalKey(manifest))
+  // approveRelease reads the proposal of the voted manifest and flags; proposeRelease writes it; an automated vouch
+  // reads it (GOVERNANCE.md "Approve a release" step 3, "Propose a release" step 4).
+  const automatedVouch = a.method === 'attestRelease' && seat < 0 && Number(args[3]) !== 2
+  if (manifest && flags !== undefined && (['approveRelease', 'proposeRelease'].includes(a.method) || automatedVouch))
+    boxes.push(proposalKey(manifest, flags))
+  // The early record: a hold, a removal and a concern block it; an automated vouch writes it.
+  if (
+    target &&
+    (['hold', 'removeRelease'].includes(a.method) ||
+      (a.method === 'attestRelease' && (seat < 0 || Number(args[3]) === 2)))
+  )
+    boxes.push(earlyKey(target))
   const pointer = state.holds.get(sender)
   const running = holds && pointer && pointer.until > round ? pointer : null
   const endsHold = !!running && endsHoldMethods.includes(a.method)
@@ -225,7 +252,9 @@ export async function build(a: Action, sender: string): Promise<Review> {
     if (a.method === 'hold') {
       const length = num(state, 'holdRounds') ?? 0n
       rows.push(['Hold until', `round ${(round + length).toLocaleString('en')} (${roundsText(length)})`])
-      const deposit = holdDeposit(check.exists)
+      // A hold also closes the release's early path for good; a new early record adds its rent.
+      const deposit = holdDeposit(check.exists) + ((await earlyExists(target)) ? 0 : earlyRent)
+      rows.push(['Early path', 'a hold closes this binary’s early path for good'])
       rows.push(['Box deposit', `${(deposit / 1e6).toFixed(4)} ALGO, paid in the same group, not refunded`])
       if (check.used) refusal = 'hold already used: each address can hold a digest once'
       else if (check.full) refusal = 'hold table full: 32 holds on this digest'
@@ -233,45 +262,83 @@ export async function build(a: Action, sender: string): Promise<Review> {
     }
   }
 
-  if (proposals && target && manifest && a.method === 'approveRelease') {
-    const [p, approved] = await Promise.all([readProposal(manifest), approvedReleases()])
+  if (proposals && target && manifest && flags !== undefined && a.method === 'approveRelease') {
+    const [p, approved] = await Promise.all([readProposal(manifest, flags), approvedReleases()])
     if (!lists(p, target)) {
-      refusal = `release not proposed: ${p ? `the proposal of manifest ${short(hex(manifest), 6)} does not list this digest` : `manifest ${short(hex(manifest), 6)} has no release proposal`}`
+      refusal = `release not proposed: ${p ? `the bundle of manifest ${short(hex(manifest), 6)} with flags ${flags} does not list this digest` : `manifest ${short(hex(manifest), 6)} has no bundle with flags ${flags} (${flagText(flags)})`}`
       blocking = true
     } else if (p) {
       const done = approvedOf(p, approved).length
       rows.push([
-        'Release proposal',
-        `version ${p.version} · one vote approves one binary · ${done} of ${p.digests.length} digests approved, ${p.digests.length - done} open`,
+        'Release bundle',
+        `version ${p.version} · flags ${flags} (${flagText(flags)}) · one vote approves one binary · ${done} of ${p.digests.length} digests approved, ${p.digests.length - done} open`,
       ])
     }
   }
-  if (a.method === 'proposeRelease' && manifest) {
-    const count = (args[4] as Uint8Array).length / 32
-    const existing = await readProposal(manifest)
+  if (a.method === 'proposeRelease' && manifest && flags !== undefined) {
+    const digests = args[4] as Uint8Array
+    const count = digests.length / 32
+    const list = Array.from({ length: count }, (_, i) => digests.slice(32 * i, 32 * i + 32))
+    const binaryOnly = (flags & BINARY_ONLY) !== 0
+    // A binary-only bundle marks every listed binary's early record, paying for each new one.
+    const missing = binaryOnly ? (await Promise.all(list.map(earlyExists))).filter((x) => !x).length : 0
+    if (binaryOnly) for (const d of list) boxes.push(earlyKey(d))
+    const deposit = proposalDeposit(count, missing)
+    const existing = await readProposal(manifest, flags)
     rows.push(
       ['Version', args.slice(0, 3).join('.')],
       ['Digests', `${count}`],
+      ['Release flags', `${flags} (${flagText(flags)})`],
       [
         'Deposit',
-        `${(proposalDeposit(count) / 1e6).toFixed(4)} ALGO to the gate, paid in the same group, not refunded`,
+        `${(deposit / 1e6).toFixed(4)} ALGO to the gate (bundle record${missing ? `, ${missing} early record${missing > 1 ? 's' : ''}` : ''}), paid in the same group, not refunded`,
       ],
     )
-    if (existing) {
-      refusal = `manifest already proposed (version ${existing.version})`
+    if (!validFlags(flags)) {
+      refusal = 'invalid release flags: 0 to 7, binary-only only with critical'
+      blocking = true
+    } else if (binaryOnly && (seat < 0 || !(flags & CRITICAL))) {
+      refusal = 'binary-only needs a critical flag and an admin seat'
+      blocking = true
+    } else if (existing) {
+      refusal = `manifest already proposed with these flags (version ${existing.version}); other flags make another bundle`
       blocking = true
     }
-    txns.push(payment(sender, appAddress(), proposalDeposit(count), sp))
+    txns.push(payment(sender, appAddress(), deposit, sp))
+  }
+  if (a.method === 'attestRelease' && target) {
+    const verdict = Number(args[3])
+    const record = await earlyRecord(target)
+    // A concern pays for a new early record; so does an automated vouch that writes the first one.
+    if (!record && (verdict === 2 || automatedVouch)) {
+      rows.push(['Deposit', `${(earlyRent / 1e6).toFixed(4)} ALGO for the early record, not refunded`])
+      txns.push(payment(sender, appAddress(), earlyRent, sp))
+    }
+    if (verdict === 2) rows.push(['Early path', 'a concern closes this binary’s early path for good'])
+    else if (automatedVouch && flags !== undefined && flags & BINARY_ONLY) {
+      refusal = 'binary-only release has no early path'
+      blocking = true
+    } else if (automatedVouch)
+      rows.push([
+        'Early path',
+        record?.blocked
+          ? 'already closed for good: the vouch is recorded and ignored'
+          : 'your vouch counts toward opening this binary early',
+      ])
   }
 
+  // proposeRelease: one budget top-up for the digest and mask loops (GOVERNANCE.md "Propose a release" step 4).
   const mult =
     a.method === 'replaceAdmins'
       ? 30
-      : lightMethods.includes(a.method) || (a.method === 'withdrawVote' && !endsHold)
-        ? 1
-        : 20
+      : a.method === 'proposeRelease'
+        ? 2
+        : lightMethods.includes(a.method) || (a.method === 'withdrawVote' && !endsHold)
+          ? 1
+          : 20
   const fee = mult * Number(sp.minFee)
-  const txn = call({ method: a.method, args, sender, boxes, fee }, sp)
+  // A binary-only proposal references up to 9 boxes: one access list, as `goal app method --access` writes it.
+  const txn = call({ method: a.method, args, sender, boxes, fee, access: boxes.length > 8 }, sp)
   txns.push(txn)
 
   // The ballot this vote joins and the tally after it, from the live slots with the caller's slot replaced.
@@ -280,8 +347,13 @@ export async function build(a: Action, sender: string): Promise<Review> {
   let b: Uint8Array | null = null
   let rejects = false
   let mine: Uint8Array | null | undefined
-  if (target && manifest && ['approveRelease', 'reject', 'hold', 'abstain', 'withdrawVote'].includes(a.method)) {
-    b = releaseBallot(live.sequence, target, manifest)
+  if (
+    target &&
+    manifest &&
+    flags !== undefined &&
+    ['approveRelease', 'reject', 'hold', 'abstain', 'withdrawVote'].includes(a.method)
+  ) {
+    b = releaseBallot(live.sequence, target, manifest, flags)
     rejects = true
     mine = {
       approveRelease: b,

@@ -9,6 +9,7 @@ import { cfg } from '../config'
 import {
   type Ballot,
   ballot,
+  bundleId,
   decodeGlobal,
   detectProgram,
   type GateState,
@@ -21,7 +22,16 @@ import type { KnownRelease } from '../gov/GovActions'
 import { type GateBoxes, readBoxes } from '../read/boxes'
 import type { HistoryState, LiveHistory } from '../read/live'
 import { type Labels, readManifest } from '../read/manifest'
-import { duration, History, OpenProposals, type PanelsProps, Parts, TargetLabel, Versions } from '../read/Panels'
+import {
+  duration,
+  History,
+  OpenProposals,
+  type PanelsProps,
+  Parts,
+  TargetLabel,
+  UpgradePanel,
+  Versions,
+} from '../read/Panels'
 import { ballotStatus } from '../read/tally'
 import { byVersion } from '../read/versions'
 import { useSession } from '../session'
@@ -197,6 +207,7 @@ export default function Governance() {
     const out: KnownRelease[] = (boxes?.releases ?? []).map((r) => ({
       target: r.target,
       manifest: r.manifest,
+      flags: r.flags,
       approved: true,
       label: label(hex(r.target)),
     }))
@@ -206,13 +217,17 @@ export default function Governance() {
         out.push({
           target: hexToBytes(p.target),
           manifest: hexToBytes(p.manifest),
+          flags: p.flags ?? null,
           approved: false,
           label: label(p.target),
         })
+    // Every bundle lists its binaries: the same binary may sit in bundles with other flags.
+    const same = (r: KnownRelease, t: Uint8Array, m: Uint8Array, f: number | null) =>
+      hex(r.target) === hex(t) && bundleId(r.manifest, r.flags) === bundleId(m, f)
     for (const p of boxes?.proposals ?? [])
       for (const t of p.digests)
-        if (!out.some((r) => hex(r.target) === hex(t)))
-          out.push({ target: t, manifest: p.manifest, approved: false, label: label(hex(t)) })
+        if (!out.some((r) => same(r, t, p.manifest, p.flags) || (r.approved && hex(r.target) === hex(t))))
+          out.push({ target: t, manifest: p.manifest, flags: p.flags, approved: false, label: label(hex(t)) })
     return out
   }, [boxes, model, labels, sequence])
 
@@ -234,7 +249,17 @@ export default function Governance() {
   const ballots = state.ballots.map(ballot)
   // Calendar rows count booked stake in millionths; 100,000 fills an hour.
   const peak = boxes?.calendar?.reduce((m, h) => Math.max(m, h.reserved), 0) ?? 0
-  const grouped = byVersion(model ?? null, boxes, labels, { ballots, sequence, round })
+  // Release tiers: the gate has an early threshold and an attester generation (programs before have neither).
+  const tiers = program.kind === 'current' && hasMethod('setLevel')
+  const earlyThreshold = num(state, 'early')
+  const attesters = num(state, 'attesters')
+  const early = tiers && earlyThreshold !== null && attesters !== null
+  const grouped = byVersion(model ?? null, boxes, labels, {
+    ballots,
+    sequence,
+    round,
+    ...(early && { early: { threshold: earlyThreshold, generation: attesters } }),
+  })
   const panels: PanelsProps = { seats: state.seats, ballots, sequence, round, history, labels, grouped, onScan: scan }
   return (
     <div className="view">
@@ -361,12 +386,29 @@ export default function Governance() {
             ))}
           </p>
         )}
+        {early && (
+          <p className="hint">
+            {earlyThreshold === 0n
+              ? 'Early releases are off: no automated vouch opens a release before the majority approves it.'
+              : `Early releases: ${earlyThreshold} automated vouch${earlyThreshold === 1n ? '' : 'es'} of attester set ${attesters} open a proposed release (not binary-only) for bookings by hand before any majority vote.`}
+          </p>
+        )}
       </section>
       <Suspense fallback={null}>
         <GovActions gate={state} program={program} round={round} releases={releases} />
       </Suspense>
       <Versions {...panels} />
       <OpenProposals {...panels} />
+      {tiers && (
+        <UpgradePanel
+          upgrades={state.upgrades}
+          wait={num(state, 'wait')}
+          epoch={num(state, 'epoch')}
+          renounced={num(state, 'renounced') === 1n}
+          format={num(state, 'format')}
+          now={Date.now() / 1000}
+        />
+      )}
       <History {...panels} />
     </div>
   )

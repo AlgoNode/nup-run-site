@@ -103,6 +103,8 @@ export interface Permit {
   manifest: Uint8Array
   until: bigint
   cycle: bigint
+  /** Release-tiers programs: 0 normal, 1 early, 2 binary-only with acknowledgement, 3 automatic; null before. */
+  kind: number | null
   /** sha256 of the sorted members the window was booked for. */
   membersHash: Uint8Array
   start: bigint
@@ -118,31 +120,75 @@ export interface Permit {
 
 export const smallMarker = 1_000_000n
 
-/** Native permit: 200 + 32 × members bytes. Réti permit: 288 bytes. */
+/**
+ * Native permit: 200 + 32 × members bytes, Réti permit 288; release-tiers programs add the kind byte at 112 after the
+ * head (201 + 32 × members, 289), so everything after it moves by one.
+ */
 export function decodePermit(v: Uint8Array, reti: boolean): Permit | null {
-  if (reti ? v.length !== 288 : v.length < 232 || (v.length - 200) % 32 !== 0) return null
+  const tiers = reti ? v.length === 289 : v.length >= 233 && (v.length - 201) % 32 === 0
+  const old = reti ? v.length === 288 : v.length >= 232 && (v.length - 200) % 32 === 0
+  if (!tiers && !old) return null
+  const k = tiers ? 1 : 0
   const base = {
     target: v.slice(0, 32),
     approvalId: v.slice(32, 64),
     manifest: v.slice(64, 96),
     until: u64(v, 96),
     cycle: u64(v, 104),
-    membersHash: v.slice(112, 144),
-    start: u64(v, 144),
-    end: u64(v, 152),
-    weight: u64(v, 160),
+    kind: tiers ? (v[112] as number) : null,
+    membersHash: v.slice(112 + k, 144 + k),
+    start: u64(v, 144 + k),
+    end: u64(v, 152 + k),
+    weight: u64(v, 160 + k),
   }
   if (reti)
     return {
       ...base,
-      slots: v.slice(168, 192),
-      owner: address(v.slice(192, 224)),
-      delegate: address(v.slice(224, 256)),
-      grants: [v.slice(256, 288)],
+      slots: v.slice(168 + k, 192 + k),
+      owner: address(v.slice(192 + k, 224 + k)),
+      delegate: address(v.slice(224 + k, 256 + k)),
+      grants: [v.slice(256 + k, 288 + k)],
     }
   const grants: Uint8Array[] = []
-  for (let at = 200; at < v.length; at += 32) grants.push(v.slice(at, at + 32))
-  return { ...base, delegate: address(v.slice(168, 200)), grants }
+  for (let at = 200 + k; at < v.length; at += 32) grants.push(v.slice(at, at + 32))
+  return { ...base, delegate: address(v.slice(168 + k, 200 + k)), grants }
+}
+
+export const permitKinds = ['normal', 'early', 'binary-only (acknowledged)', 'automatic'] as const
+
+// ---- level record l ‖ permit key (setLevel, read-only here): level | platform bit | declined digest (32) | last
+// automatic booking: approval txid (32), version (24), cycle (8), rebooks (1) | grants (32 each) ----
+
+export const levelNames = ['manual', 'critical', 'critical and every release without a consensus upgrade', 'all']
+
+export interface LevelRecord {
+  level: number
+  platform: number
+  /** All zero when no binary is declined. */
+  declined: Uint8Array
+  lastApproval: Uint8Array
+  lastVersion: string
+  lastCycle: bigint
+  rebooks: number
+  grants: Uint8Array[]
+}
+
+export const levelKey = (key: Uint8Array): Uint8Array => concat([utf8('l'), key])
+
+export function decodeLevel(v: Uint8Array): LevelRecord | null {
+  if (v.length < 99 || (v.length - 99) % 32 !== 0) return null
+  const grants: Uint8Array[] = []
+  for (let at = 99; at < v.length; at += 32) grants.push(v.slice(at, at + 32))
+  return {
+    level: v[0] as number,
+    platform: v[1] as number,
+    declined: v.slice(2, 34),
+    lastApproval: v.slice(34, 66),
+    lastVersion: [66, 74, 82].map((at) => u64(v, at).toString()).join('.'),
+    lastCycle: u64(v, 90),
+    rebooks: v[98] as number,
+    grants,
+  }
 }
 
 export interface Receipt {
@@ -153,11 +199,16 @@ export const decodeReceipt = (v: Uint8Array): Receipt | null =>
   v.length === 16 ? { start: u64(v, 0), weight: u64(v, 8) } : null
 
 /**
- * Storage deposit for a new permit: 2,500 + 400 × (key + value) microAlgos (writePermit). Native: key 33, value
- * 200 + 32 × members. Réti: key 17, value 288 (124,500).
+ * Storage deposit of a first booking (updater.algo.ts permitRent): the permit and its receipt b ‖ key, 5,000 + 400 ×
+ * (2 × key + 186 + tail) microAlgos, paid while the receipt is absent. Native: key 33, tail delegate + 32 × members
+ * (131,400 for one member). Réti: key 17, tail 120 (141,000). Programs before release tiers charged the permit alone,
+ * while the permit was absent: 2,500 + 400 × (key + value), value 200 + 32 × members or 288.
  */
-export function permitDeposit(kind: 'native' | 'reti', members: number): number {
-  return kind === 'reti' ? 2500 + 400 * (17 + 288) : 2500 + 400 * (33 + 200 + 32 * members)
+export function permitDeposit(kind: 'native' | 'reti', members: number, tiers = true): number {
+  const key = kind === 'reti' ? 17 : 33
+  if (!tiers) return kind === 'reti' ? 2500 + 400 * (17 + 288) : 2500 + 400 * (33 + 200 + 32 * members)
+  const tail = kind === 'reti' ? 120 : 32 + 32 * members
+  return 5000 + 400 * (2 * key + 186 + tail)
 }
 
 /** The CLI's flat application-call fee: 257 minimum fees (inner registry calls and opcode budget top-ups). */

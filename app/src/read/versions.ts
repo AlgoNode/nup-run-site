@@ -4,7 +4,16 @@
 // state: approved from the t box, the tally from the seats' current ballots, holds from the H box; history only adds
 // who proposed, when, and the lines. Pure: types only from the history chunk.
 import { hex } from '../chain'
-import { activeHolds, type Ballot, type HoldEntry, newerFirst } from '../contract'
+import {
+  activeHolds,
+  type Ballot,
+  bundleId,
+  type EarlyRecord,
+  type EarlyState,
+  earlyState,
+  type HoldEntry,
+  newerFirst,
+} from '../contract'
 import type { GateBoxes } from './boxes'
 import type { Attestation, HistoryItem, Model, Proposal } from './history'
 import type { Labels } from './manifest'
@@ -31,11 +40,19 @@ export interface DigestRow {
   tally?: Tally
   /** The approval transaction (t box) and its round (history). */
   approval?: { txid: string; round?: number }
+  /** The approved bundle's flags (release-tiers t box), and the flags of the bundle under vote. */
+  flags?: number
+  /** The early path of a binary not approved yet (release-tiers programs with an early record). */
+  early?: EarlyState
 }
 
 export interface ReleaseProposalRow {
   manifest: string
+  /** The bundle's release flags; null on programs before release tiers. */
+  flags: number | null
   digests: string[]
+  /** Platform mask per digest (release tiers). */
+  masks: bigint[]
   /** From the proposal's event; absent until the history read reaches it. */
   by?: string
   automated?: boolean
@@ -67,19 +84,30 @@ export interface Seats {
   ballots: (Ballot | null)[]
   sequence: bigint
   round: number
+  /** The gate's early threshold and attester generation (release tiers), for the early state of open binaries. */
+  early?: { threshold: bigint; generation: bigint }
 }
 
 export function byVersion(model: Model | null, boxes: GateBoxes | null, labels: Labels, seats: Seats): ByVersion {
   // Release proposals: the box is the record; the event names the proposer.
+  // Bundles are keyed by manifest and flags: the same manifest may be proposed once per flags value.
   const proposals = new Map<string, ReleaseProposalRow & { version: string }>()
   for (const e of model?.released.values() ?? []) {
-    const { by, automated, round, txid, manifest, digests, version } = e
-    proposals.set(manifest, { by, automated, round, txid, manifest, digests, version })
+    const { by, automated, round, txid, manifest, digests, version, flags, masks } = e
+    proposals.set(bundleId(manifest, flags), { by, automated, round, txid, manifest, flags, digests, masks, version })
   }
   for (const p of boxes?.proposals ?? []) {
     const manifest = hex(p.manifest)
-    const ev = proposals.get(manifest)
-    proposals.set(manifest, { ...ev, manifest, version: p.version, digests: p.digests.map(hex) })
+    const id = bundleId(manifest, p.flags)
+    const ev = proposals.get(id)
+    proposals.set(id, {
+      ...ev,
+      manifest,
+      flags: p.flags,
+      version: p.version,
+      digests: p.digests.map(hex),
+      masks: p.masks,
+    })
   }
   const chain = new Map<string, string>()
   for (const p of proposals.values()) for (const k of [p.manifest, ...p.digests]) chain.set(k, p.version)
@@ -137,11 +165,18 @@ export function byVersion(model: Model | null, boxes: GateBoxes | null, labels: 
     if (box || (!boxes && approval)) {
       row.state = 'approved'
       row.approval = { txid: box?.approvalTx ?? approval?.txid ?? '', round: approval?.round }
+      const f = box ? box.flags : approval?.flags
+      if (f !== null && f !== undefined) row.flags = f
     } else if (holds.length) row.state = 'hold'
+    if (row.state !== 'approved' && seats.early) {
+      const record: EarlyRecord | undefined = boxes?.early.get(target)
+      if (record) row.early = earlyState(record, seats.early.threshold, seats.early.generation)
+    }
     const t = ballot && tally(seats.ballots, ballot.ballot, holds)
     if (t && t.approvals.length + t.rejects.length > 0) {
       row.ballot = ballot
       row.tally = t
+      if (row.state !== 'approved' && ballot.flags !== undefined) row.flags = ballot.flags
       if (row.state === 'lapsed') row.state = t.needed > seats.ballots.length - t.rejects.length ? 'rejected' : 'open'
     }
     if (row.state === 'lapsed' && removed.has(target)) row.state = 'removed'

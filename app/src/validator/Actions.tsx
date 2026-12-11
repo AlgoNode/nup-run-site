@@ -4,10 +4,11 @@ import algosdk from 'algosdk'
 import { useCallback, useMemo, useState } from 'react'
 import { equal, hex, short } from '../chain'
 import { cfg } from '../config'
+import { flagText } from '../contract'
 import { useSession } from '../session'
 import { suggested } from '../tx'
 import { type Built, TxFlow } from '../ui/TxFlow'
-import { bookingGroup, bookingInput, cancelGroup, cancelInput, Refusal } from './build'
+import { bookingGroup, bookingInput, bookingMode, cancelGroup, cancelInput, Refusal } from './build'
 import { type Chain, findNative, findReti, isSmall, live, type Node, type Release, readChain } from './find'
 import { utcWindow } from './NodeCard'
 import { liveSource } from './source'
@@ -46,22 +47,24 @@ function Schedule({ chain, node, onChanged }: { chain: Chain; node: Node; onChan
   const [expiry, setExpiry] = useState(maximum)
   const [hour, setHour] = useState<number | null>(null)
   const [priority, setPriority] = useState(false)
+  const [acknowledged, setAcknowledged] = useState(false)
   const [open, setOpen] = useState(false)
   const [done, setDone] = useState<string | null>(null)
   const small = isSmall(node, gate)
   const release: Release | undefined = chain.releases[releaseIx]
   const requested = priority ? 1n : hour === null ? 0n : BigInt(hour * 3600)
+  const mode = gate.tiers && release ? bookingMode(release) : null
 
   const check = useMemo(() => {
     if (!release) return 'No release is approved on this gate yet: nothing to book.'
     if (priority && small === false) return 'Priority is for small validators only; the gate would refuse it.'
     try {
-      bookingInput(chain, node, { release, expiry, requested }, 1000)
+      bookingInput(chain, node, { release, expiry, requested, acknowledged }, 1000)
       return null
     } catch (e) {
       return e instanceof Error ? e.message : String(e)
     }
-  }, [chain, node, release, expiry, requested, priority, small])
+  }, [chain, node, release, expiry, requested, priority, small, acknowledged])
 
   const build = useCallback(async (): Promise<Built> => {
     if (!release) throw new Refusal('no approved release')
@@ -70,7 +73,7 @@ function Schedule({ chain, node, onChanged }: { chain: Chain; node: Node; onChan
     if (!r) throw new Refusal('this release is no longer approved')
     const sp = await suggested()
     const minFee = Number(sp.minFee)
-    const input = bookingInput(now.chain, now.node, { release: r, expiry, requested }, minFee)
+    const input = bookingInput(now.chain, now.node, { release: r, expiry, requested, acknowledged }, minFee)
     const txns = bookingGroup(input, sp)
     const gateAddress = algosdk.getApplicationAddress(input.gate).toString()
     const rows: Built['summary'] = [
@@ -79,6 +82,15 @@ function Schedule({ chain, node, onChanged }: { chain: Chain; node: Node; onChan
       ...(r.proposal ? ([['Version (on-chain proposal)', r.proposal.version]] as Built['summary']) : []),
       ['Release SHA-256', <code key="t">{hex(r.target)}</code>],
       ['Manifest', <code key="m">{hex(r.manifest)}</code>],
+      ...(input.mode === null
+        ? []
+        : ([
+            ['Release flags', `${r.flags ?? 0} (${flagText(r.flags ?? 0)})`],
+            [
+              'Booking mode',
+              ['0 · normal', '1 · early (no majority approval yet)', '2 · binary-only, acknowledged'][input.mode],
+            ],
+          ] as Built['summary'])),
       ['Expiry round', input.expiry.toLocaleString('en')],
       [
         'Requested window',
@@ -99,12 +111,17 @@ function Schedule({ chain, node, onChanged }: { chain: Chain; node: Node; onChan
       if (g) rows.push(['Owner, grant', `${g.owner}, ${algosdk.encodeAddress(g.id)}`])
     })
     rows.push(
-      ['Permit deposit', input.deposit ? `${algo(input.deposit)} to ${gateAddress}` : 'none (permit reused)'],
+      [
+        'Permit deposit',
+        input.deposit
+          ? `${algo(input.deposit)} to ${gateAddress}${input.mode === null ? '' : ' (permit and receipt)'}`
+          : 'none (permit reused)',
+      ],
       ['Application call fee', `${algo(257 * minFee)} (257 minimum fees: registry calls and opcode budget)`],
       ['Start', 'assigned by the gate at inclusion; shown here after confirmation'],
     )
     return { txns, summary: rows }
-  }, [node, release, expiry, requested])
+  }, [node, release, expiry, requested, acknowledged])
 
   const isB = address === node.delegate
   return (
@@ -112,13 +129,21 @@ function Schedule({ chain, node, onChanged }: { chain: Chain; node: Node; onChan
       <h2>{node.permit ? 'Replace the booking' : 'Schedule an upgrade'}</h2>
       <div className="form-row">
         <label className="field">
-          Approved release
-          <select value={releaseIx} onChange={(e) => setReleaseIx(Number(e.target.value))}>
+          {gate.tiers ? 'Release (approved, or open early)' : 'Approved release'}
+          <select
+            value={releaseIx}
+            onChange={(e) => {
+              setReleaseIx(Number(e.target.value))
+              setAcknowledged(false)
+            }}
+          >
             {chain.releases.length === 0 && <option>none approved</option>}
             {chain.releases.map((r, i) => (
-              <option key={hex(r.target)} value={i}>
+              <option key={`${hex(r.target)}/${r.early ? 'early' : 'approved'}`} value={i}>
                 {r.proposal ? `${r.proposal.version} · ` : ''}
                 {hex(r.target).slice(0, 8)}…{hex(r.target).slice(-4)} · manifest {hex(r.manifest).slice(0, 8)}…
+                {r.flags ? ` · ${flagText(r.flags)}` : ''}
+                {r.early ? ' · early, not approved by the majority' : ''}
                 {r.proposal === null ? ' · not proposed' : ''}
                 {r.heldBy.length ? ' · on hold' : ''}
               </option>
@@ -146,6 +171,19 @@ function Schedule({ chain, node, onChanged }: { chain: Chain; node: Node; onChan
         />
         Priority upgrade: start in the current UTC hour (small validators, up to {gate.priority} starts per hour)
       </label>
+      {mode === 1 && (
+        <p className="hint">
+          Early booking (mode 1): automated attesters vouched for this binary before any majority vote. Nodes drop the
+          booking if the early path closes (a concern, a hold, a binary-only proposal or a new attester set).
+        </p>
+      )}
+      {mode === 2 && (
+        <label className="check">
+          <input type="checkbox" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} /> I
+          acknowledge a binary-only release: Algorand's signed binaries, source code delayed, so nobody can rebuild it
+          yet. The node checks Algorand's signature on every file before it installs (booking mode 2).
+        </label>
+      )}
       {check ? (
         <p className="notice">{check}</p>
       ) : open ? (

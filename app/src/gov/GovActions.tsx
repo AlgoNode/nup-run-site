@@ -10,6 +10,8 @@ import { anyRole, rolesOf } from './roles'
 export interface KnownRelease {
   target: Uint8Array
   manifest: Uint8Array
+  /** The bundle's release flags (approved, voted or proposed); null on a program before release tiers. */
+  flags: number | null
   approved: boolean
   /** e.g. "v4.5.1-stable · linux/amd64, darwin/arm64" when the manifest was read. */
   label?: string

@@ -9,11 +9,15 @@ import {
   type CalendarHour,
   calendarKey,
   decodeCalendar,
+  decodeEarly,
   decodeGlobal,
   decodeHoldTable,
   decodeProposal,
   decodeReleaseBox,
   detectProgram,
+  type EarlyState,
+  earlyKey,
+  earlyState,
   type HoldEntry,
   hasMethod,
   holdKey,
@@ -24,10 +28,13 @@ import {
 } from '../contract'
 import {
   decodeGrant,
+  decodeLevel,
   decodePermit,
   decodeReceipt,
   decodeRetiValidator,
   type Grant,
+  type LevelRecord,
+  levelKey,
   nativeKey,
   nativeScope,
   type Permit,
@@ -63,14 +70,26 @@ export interface Gate {
   program: Program
   /** The release's gate program has hold() (new contract): bookings check for running holds. */
   holds: boolean
-  /** The gate runs the pinned program with release proposals: nodes read p‖manifest (lib/ledger.sh proposals). */
+  /** The gate runs the pinned program with release proposals: nodes read p‖manifest‖flags (lib/ledger.sh). */
   proposals: boolean
+  /** Release tiers (format gate): booking modes, the permit's kind byte, early records and levels. */
+  tiers: boolean
+  /** Automated vouches that open a release early (0: the early path is off) and the attester generation. */
+  early: bigint
+  attesters: bigint
 }
 
 export interface Release {
   target: Uint8Array
+  /** The approval transaction id; 32 zero bytes for an early release (no majority approval yet). */
   approvalId: Uint8Array
   manifest: Uint8Array
+  /** Release tiers: the approved (or vouched) bundle's flags, and the approved version and platform mask. */
+  flags: number | null
+  version: string | null
+  mask: bigint | null
+  /** Not approved by the majority: open early by automated vouches (release tiers). */
+  early?: EarlyState
   /** Seats holding this target, from H boxes (new contract only). */
   heldBy: HoldEntry[]
   /** The manifest's release proposal (gates with proposals; null when the box is missing or malformed). */
@@ -113,6 +132,8 @@ export interface Node {
   }
   permit: Permit | null
   receipt: Receipt | null
+  /** The automatic level its delegate set (release tiers; null when none). */
+  level: LevelRecord | null
 }
 
 export async function readGate(src: Source, gateId: number): Promise<Gate> {
@@ -144,6 +165,9 @@ export async function readGate(src: Source, gateId: number): Promise<Gate> {
     program,
     holds: hasMethod('hold'),
     proposals: program.kind === 'current' && hasMethod('proposeRelease'),
+    tiers: program.kind === 'current' && hasMethod('setLevel'),
+    early: n('early'),
+    attesters: n('attesters'),
   }
 }
 
@@ -174,16 +198,48 @@ export async function readChain(src: Source, gateId: number): Promise<Chain> {
     if (!r) return null
     const table = gate.holds ? await src.box(gateId, holdKey(target)) : null
     const held = table ? activeHolds(decodeHoldTable(table), gate.round) : []
-    const release: Release = { target, approvalId: r.approvalId, manifest: r.manifest, heldBy: held }
-    if (gate.proposals) {
-      const p = await src.box(gateId, proposalKey(r.manifest))
-      release.proposal = p && decodeProposal(proposalKey(r.manifest), p)
+    const release: Release = {
+      target,
+      approvalId: r.approvalId,
+      manifest: r.manifest,
+      flags: r.flags,
+      version: r.version,
+      mask: r.mask,
+      heldBy: held,
+    }
+    if (gate.proposals && r.flags !== null) {
+      const p = await src.box(gateId, proposalKey(r.manifest, r.flags))
+      release.proposal = p && decodeProposal(proposalKey(r.manifest, r.flags), p)
     }
     return release
   })
+  // Early releases (release tiers): an early record with enough vouches of the current attester generation and no
+  // majority approval of the binary yet; the booking quotes 32 zero bytes as the approval.
+  const approved = new Set(targets.map(hex))
+  const earlyTargets = gate.tiers
+    ? names.filter((n) => n.length === 33 && n[0] === 0x65 && !approved.has(hex(n.slice(1)))).map((n) => n.slice(1))
+    : []
+  const early = await pool(earlyTargets, 8, async (target): Promise<Release | null> => {
+    const v = await src.box(gateId, earlyKey(target))
+    const e = v && decodeEarly(earlyKey(target), v)
+    const state = earlyState(e, gate.early, gate.attesters)
+    if (!e || state.kind !== 'open') return null
+    const p = await src.box(gateId, proposalKey(e.manifest, e.flags))
+    return {
+      target,
+      approvalId: new Uint8Array(32),
+      manifest: e.manifest,
+      flags: e.flags,
+      version: null,
+      mask: null,
+      early: state,
+      heldBy: [],
+      proposal: p && decodeProposal(proposalKey(e.manifest, e.flags), p),
+    }
+  })
   return {
     gate,
-    releases: releases.filter((r): r is Release => r !== null),
+    releases: [...releases, ...early].filter((r): r is Release => r !== null),
     calendar: decodeCalendar(cal, gate.time),
     grants,
   }
@@ -202,12 +258,13 @@ function best(gs: Grant[], round: number): Grant | null {
 async function finish(
   src: Source,
   chain: Chain,
-  node: Omit<Node, 'permit' | 'receipt' | 'stakes' | 'online'>,
+  node: Omit<Node, 'permit' | 'receipt' | 'stakes' | 'online' | 'level'>,
 ): Promise<Node> {
   const g = chain.gate
-  const [permitBytes, receiptBytes, online, stakes] = await Promise.all([
+  const [permitBytes, receiptBytes, levelBytes, online, stakes] = await Promise.all([
     src.box(g.id, node.key),
     src.box(g.id, receiptKey(node.key)),
+    g.tiers ? src.box(g.id, levelKey(node.key)) : null,
     src.onlineStake().catch(() => 0n),
     Promise.all(node.members.map((m) => src.stake(address(m)).catch(() => 0n))),
   ])
@@ -215,6 +272,7 @@ async function finish(
     ...node,
     permit: permitBytes ? decodePermit(permitBytes, node.kind === 'reti') : null,
     receipt: receiptBytes ? decodeReceipt(receiptBytes) : null,
+    level: levelBytes ? decodeLevel(levelBytes) : null,
     stakes,
     online,
   }
