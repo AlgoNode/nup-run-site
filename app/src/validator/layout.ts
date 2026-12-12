@@ -156,7 +156,7 @@ export function decodePermit(v: Uint8Array, reti: boolean): Permit | null {
 
 export const permitKinds = ['normal', 'early', 'binary-only (acknowledged)', 'automatic'] as const
 
-// ---- level record l ‖ permit key (setLevel, read-only here): level | platform bit | declined digest (32) | last
+// ---- level record l ‖ permit key (setLevel): level | platform bit | declined digest (32) | last
 // automatic booking: approval txid (32), version (24), cycle (8), rebooks (1) | grants (32 each) ----
 
 export const levelNames = ['manual', 'critical', 'critical and every release without a consensus upgrade', 'all']

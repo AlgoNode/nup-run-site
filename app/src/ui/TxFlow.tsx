@@ -47,6 +47,7 @@ export function TxFlow({
   // biome-ignore lint/correctness/useExhaustiveDependencies: nonce re-runs the check on demand
   useEffect(() => {
     let live = true
+    setBuilt(null)
     setBusy('Simulating')
     setError(null)
     setSim(null)
@@ -65,6 +66,7 @@ export function TxFlow({
   }, [build, nonce])
 
   const mine = built ? (built.mine ?? built.txns.map((_, i) => i)) : []
+  const wrongAccount = session.signer && mine.some((i) => built?.txns[i]?.sender.toString() !== session.address)
   const presignedOnly = !!built && mine.length === 0 && built.txns.every((_, i) => built.presigned?.[i])
   const run = (label: string, f: () => Promise<Uint8Array[]>) => {
     if (!built) return
@@ -100,6 +102,7 @@ export function TxFlow({
         ) : (
           <p className="bad">Simulation refused: {sim.failure}</p>
         ))}
+      {wrongAccount && <p className="notice">Connect the signing account shown above.</p>}
       {error && <p className="bad">{error}</p>}
       {done ? (
         <p className="ok">
@@ -129,7 +132,7 @@ export function TxFlow({
             type="button"
             className="btn btn-primary"
             hidden={presignedOnly}
-            disabled={!sim?.ok || !!busy || !session.signer}
+            disabled={!sim?.ok || !!busy || !session.signer || wrongAccount}
             title={session.signer ? undefined : 'Connect a wallet first'}
             onClick={() =>
               built && run('Waiting for the wallet', () => signWithWallet(built.txns, mine, built.presigned))
@@ -151,7 +154,7 @@ export function TxFlow({
             <input
               type="file"
               hidden
-              disabled={!built || !!busy}
+              disabled={!built || !sim?.ok || !!busy}
               onChange={(ev) => {
                 const f = ev.target.files?.[0]
                 ev.target.value = ''

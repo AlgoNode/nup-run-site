@@ -16,7 +16,9 @@ Compare both hashes with the proposed goal request on a trusted machine. Use the
 
 Build with `./build.sh testnet out` (also requires Python 3 and Bun). Verify the bootstrap text against the signed tag. The local goal reads the network and registry before sudo. With no goal, explicitly set NUP_REST=1 to require agreement from two public endpoints. A local node that fails verification never falls back automatically. Each dispatcher pins the network, platform installer and release archive. The platform scripts require GnuPG and a valid signed checksum list.
 
-Governance and attestations are read-only, including in the offline copy. Use the signed NodeUp checkout and the goal commands in docs/GOVERNANCE.md. Never use an admin or attester wallet with this site, including cached versions. Validator bookings and cancellations remain available.
+Governance and attestations are read-only, including in the offline copy. Use the signed NodeUp checkout and the goal commands in docs/GOVERNANCE.md. Never use an admin or attester wallet with this site, including cached versions. The [Validator view](https://nup.run/#/validator) supports bookings, cancellations and automatic upgrade preferences on the pinned gate. Connect your Ed25519 delegate in Pera, find a native node by its delegate or a Réti node by validator ID, then choose a release, set a level or decline a digest. The app builds the transactions locally from fresh chain data and simulates them for review before requesting signatures. Verify the validator platform, grants and digest against your node and the fees and deposit in the wallet. Never enter your delegate words into the site.
+
+Run `cd app && bash test/ledger/delegate.sh /path/to/nodeup` on Linux with the v0.5.8 Git tag and private-ledger test dependencies available. This checks a freshly generated installer delegate against a disposable ledger. It substitutes a local Ed25519 signer for the phone and exercises both native and Réti flows.
 
 ## The app
 

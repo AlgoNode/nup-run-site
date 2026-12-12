@@ -10,6 +10,8 @@ import { suggested } from '../tx'
 import { type Built, TxFlow } from '../ui/TxFlow'
 import { bookingGroup, bookingInput, bookingMode, cancelGroup, cancelInput, Refusal } from './build'
 import { type Chain, findNative, findReti, isSmall, live, type Node, type Release, readChain } from './find'
+import { levelNames } from './layout'
+import { levelGroup, platformOptions } from './level'
 import { utcWindow } from './NodeCard'
 import { liveSource } from './source'
 
@@ -24,7 +26,7 @@ async function fresh(node: Node): Promise<{ chain: Chain; node: Node }> {
     ? await findReti(src, chain, node.reti.validator)
     : await findNative(src, chain, node.accounts[0] as string)
   const again = nodes.find((n) => equal(n.key, node.key) && n.delegate === node.delegate)
-  if (!again) throw new Refusal('the node or its grants changed; find it again')
+  if (!again || !equal(node.scope, again.scope)) throw new Refusal('the node or its grants changed; find it again')
   return { chain, node: again }
 }
 
@@ -32,6 +34,9 @@ export default function Actions({ chain, node, onChanged }: { chain: Chain; node
   return (
     <>
       <Schedule chain={chain} node={node} onChanged={onChanged} />
+      {chain.gate.tiers && node.delegate && node.scopeOk && (
+        <Automatic key={hex(node.key)} node={node} onChanged={onChanged} />
+      )}
       {node.permit && <Cancel chain={chain} node={node} onChanged={onChanged} />}
     </>
   )
@@ -70,9 +75,17 @@ function Schedule({ chain, node, onChanged }: { chain: Chain; node: Node; onChan
     if (!release) throw new Refusal('no approved release')
     const now = await fresh(node)
     const r = now.chain.releases.find((x) => equal(x.target, release.target))
-    if (!r) throw new Refusal('this release is no longer approved')
+    if (
+      !r ||
+      !equal(r.approvalId, release.approvalId) ||
+      !equal(r.manifest, release.manifest) ||
+      r.flags !== release.flags ||
+      bookingMode(r) !== bookingMode(release)
+    )
+      throw new Refusal('this release changed, find the node again')
     const sp = await suggested()
     const minFee = Number(sp.minFee)
+    if (minFee !== 1000) throw new Refusal('unexpected network fee, check the node')
     const input = bookingInput(now.chain, now.node, { release: r, expiry, requested, acknowledged }, minFee)
     const txns = bookingGroup(input, sp)
     const gateAddress = algosdk.getApplicationAddress(input.gate).toString()
@@ -342,6 +355,155 @@ function Cancel({ chain, node, onChanged }: { chain: Chain; node: Node; onChange
         <div className="actions">
           <button type="button" className="btn" disabled={!sender} onClick={() => setOpen(true)}>
             Review cancellation
+          </button>
+          {done && <span className="ok">{done}</span>}
+        </div>
+      )}
+    </section>
+  )
+}
+
+function Automatic({ node, onChanged }: { node: Node; onChanged: () => void }) {
+  const { level: previous } = node
+  const [level, setLevel] = useState(previous?.level ?? 0)
+  const [platform, setPlatform] = useState(previous?.platform ?? -1)
+  const [decline, setDecline] = useState(false)
+  const [digest, setDigest] = useState('')
+  const [open, setOpen] = useState(false)
+  const [done, setDone] = useState('')
+  const build = useCallback(async (): Promise<Built> => {
+    const now = await fresh(node)
+    const old = now.node.level
+    if (
+      old?.level !== previous?.level ||
+      old?.platform !== previous?.platform ||
+      (old && previous && !equal(old.declined, previous.declined))
+    )
+      throw new Refusal('automatic settings changed, find the node again')
+    const change = decline ? { decline: digest } : { level, platform }
+    const plan = levelGroup(now.chain, now.node, change, await suggested())
+    const summary: Built['summary'] = [
+      ['Gate', String(now.chain.gate.id)],
+      ['Delegate B (signs)', plan.delegate],
+      [
+        'Node',
+        now.node.reti ? `Réti ${now.node.reti.validator}, node ${now.node.reti.node}` : now.node.accounts.join(', '),
+      ],
+      ['Grants', plan.grants.map((g) => algosdk.encodeAddress(g)).join(', ')],
+      ['New automatic level', `${plan.level} · ${levelNames[plan.level]}`],
+      ['Validator platform', `${plan.platformName} (bit ${plan.platform})`],
+      ['Declined SHA-256', plan.declined.some(Boolean) ? hex(plan.declined) : 'none'],
+      ['Deposit', plan.deposit ? `${algo(plan.deposit)} to ${plan.to} (nonrefundable)` : 'none'],
+      ['Total fees', algo(plan.txns.reduce((sum, tx) => sum + Number(tx.fee), 0))],
+    ]
+    if (previous?.declined.some(Boolean) && !equal(previous.declined, plan.declined))
+      summary.push(['Decline removed', `${hex(previous.declined)} can be booked automatically again if covered.`])
+    if (previous && plan.removing)
+      summary.push(['History', 'Deletes the level and its history. A new opt-in requires another level deposit.'])
+    if (plan.cancel && now.node.permit) summary.push(['Cancels automatic booking', hex(now.node.permit.target)])
+    return { txns: plan.txns, summary }
+  }, [node, previous, decline, digest, level, platform])
+  return (
+    <section className="panel">
+      <h2>Automatic upgrades</h2>
+      <p className="hint">
+        Any account can book a majority-approved release covered by your level. Every level above manual includes
+        critical binary-only updates. Windows skips those updates.
+      </p>
+      <div className="form-row">
+        <label className="field">
+          Action
+          <select
+            value={decline ? 'decline' : 'set'}
+            onChange={(e) => {
+              setDecline(e.target.value === 'decline')
+              setOpen(false)
+            }}
+          >
+            <option value="set">Set level</option>
+            <option value="decline" disabled={!previous}>
+              Decline release
+            </option>
+          </select>
+        </label>
+        {decline ? (
+          <label className="field">
+            algod SHA-256 (64 zeroes to clear)
+            <input
+              spellCheck={false}
+              autoComplete="off"
+              value={digest}
+              onChange={(e) => {
+                setDigest(e.target.value.trim())
+                setOpen(false)
+              }}
+            />
+          </label>
+        ) : (
+          <>
+            <label className="field">
+              Level
+              <select
+                value={level}
+                onChange={(e) => {
+                  setLevel(Number(e.target.value))
+                  setOpen(false)
+                }}
+              >
+                {levelNames.map((name, i) => (
+                  <option key={name} value={i}>
+                    {i} · {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              Validator platform
+              <select
+                value={platform}
+                onChange={(e) => {
+                  setPlatform(Number(e.target.value))
+                  setOpen(false)
+                }}
+              >
+                <option value={-1} disabled>
+                  Choose OS, CPU and package
+                </option>
+                {platformOptions.map(([name, bit]) => (
+                  <option key={name} value={bit}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </>
+        )}
+      </div>
+      {decline && (
+        <p className="hint">Only one digest can be declined at a time. This keeps your current level and platform.</p>
+      )}
+      {node.members.length > 5 && <p className="notice">Automatic bookings support up to five accounts.</p>}
+      {open ? (
+        <TxFlow
+          build={build}
+          file={decline ? 'decline-release' : 'set-level'}
+          onDone={(result) => {
+            setOpen(false)
+            setDone(`Confirmed in round ${result.round} · ${result.txid}`)
+            onChanged()
+          }}
+        />
+      ) : (
+        <div className="actions">
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={
+              decline ? !previous || !/^[0-9a-f]{64}$/i.test(digest) : platform < 0 || (!previous && level === 0)
+            }
+            onClick={() => setOpen(true)}
+          >
+            {decline ? 'Review decline' : 'Review level'}
           </button>
           {done && <span className="ok">{done}</span>}
         </div>

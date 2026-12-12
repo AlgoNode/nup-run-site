@@ -24,13 +24,19 @@ verify() {
 }
 site_oid=$(verify . "$site_tag") || exit 1
 node_oid=$(verify "$updater" "$tag") || exit 1
+# Use the release workstation's archive settings even on checkouts with CRLF conversion.
+archive() {
+    local repo=$1
+    shift
+    git -C "$repo" -c core.autocrlf=false -c tar.umask=0002 archive "$@"
+}
 mkdir "$work/site"
-git archive --format=tar "$site_oid" | tar -xf - -C "$work/site"
+archive . --format=tar "$site_oid" | tar -xf - -C "$work/site"
 cache=$work/site/.cache/$tag
 mkdir -p "$cache"
 version=${tag#v}
 grep -Fxq "UPDATER_VERSION=$version" "$work/site/networks/$network.env" || { echo 'tag does not match network pin' >&2; exit 1; }
-git -C "$updater" archive --prefix="nodely-updater-$version/" --format=tar.gz "$node_oid" > "$cache/nodely-updater-$version.tar.gz"
+archive "$updater" --prefix="nodely-updater-$version/" --format=tar.gz "$node_oid" > "$cache/nodely-updater-$version.tar.gz"
 # The build verifies the detached signature against the locally reconstructed archive.
 for f in SHA256SUMS SHA256SUMS.asc; do
     if [[ -s .cache/$tag/$f ]]; then cp ".cache/$tag/$f" "$cache/"

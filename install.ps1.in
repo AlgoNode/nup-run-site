@@ -4,7 +4,7 @@
 #
 # Run from an elevated, native 64-bit Windows PowerShell 5.1 or newer session. It fetches the
 # FUNC installer from @SITE@ and runs it with this network's gate: app @APP_ID@,
-# creator @CREATOR@, manifest mirror @MIRROR@. Only enrollment options may be overridden.
+# creator @CREATOR@, manifest mirror @MIRROR@. Gate and release parameters are pinned.
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 $nodeupDefaults = @{ AppId = '@APP_ID@'; Creator = '@CREATOR@'; Mirror = '@MIRROR@'; Version = '@VERSION@'; ReleaseBase = 'https://github.com/AlgoNode/nodely-updater/releases/download/v@VERSION@'; ArchiveSha256 = '@SHA_ARCHIVE@' }
@@ -13,7 +13,7 @@ for ($i = 0; $i -lt $args.Count; $i++) {
     $name = [string]$args[$i]
     if ($name -notmatch '^-([A-Za-z]+)$') { throw "NodeUp: unexpected argument '$name'" }
     $name = $Matches[1]
-    if ($name -notin 'PublicName','Telemetry','Delegate','Expiry','Yes','Custom','Plan') { throw "NodeUp: unsupported option $name" }
+    if ($name -notin 'PublicName','Telemetry','Delegate','Expiry','Yes','Custom','Plan','Uninstall') { throw "NodeUp: unsupported option $name" }
     if ($i + 1 -lt $args.Count -and ([string]$args[$i + 1]) -notmatch '^-[A-Za-z]+$') { $nodeupArgs[$name] = $args[$i + 1]; $i++ }
     else { $nodeupArgs[$name] = $true }
 }

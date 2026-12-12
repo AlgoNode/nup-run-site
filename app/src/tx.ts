@@ -189,7 +189,7 @@ export function eventDecoder(arc: { events?: EventJson[] }): (log: Uint8Array) =
 export const decodeEvent = eventDecoder(arc56 as unknown as { events?: EventJson[] })
 
 // Keep governance calls out of every wallet, request file and broadcast path, including mixed groups.
-// Validator bookings and cancellations are the only interactive gate calls.
+// Validator bookings, cancellations and level changes are the only interactive gate calls.
 function validatorOnly(txns: algosdk.Transaction[]) {
   for (const txn of txns) {
     const app = txn.applicationCall
@@ -199,7 +199,7 @@ function validatorOnly(txns: algosdk.Transaction[]) {
     if (
       app.appIndex === BigInt(cfg.appId) &&
       arg &&
-      ['bookNative', 'bookReti', 'cancel', 'cancelReti'].some((name) => {
+      ['bookNative', 'bookReti', 'cancel', 'cancelReti', 'setLevel'].some((name) => {
         const selector = method(name)?.getSelector()
         return selector && hex(selector) === hex(arg)
       })
@@ -256,12 +256,17 @@ export async function signWithWallet(
   presigned: (Uint8Array | null)[] = [],
 ): Promise<Uint8Array[]> {
   validatorOnly(txns)
-  const signer = getSession().signer
+  const { address, signer } = getSession()
   if (!signer) throw new Error('connect a wallet first')
+  if (!address || mine.some((i) => txns[i]?.sender.toString() !== address))
+    throw new Error('connect the signing account shown in the review')
+  const expected = txns.map((txn) => txn.txID())
   const signed = await signer(txns, mine)
   return txns.map((_, i) => {
     const s = signed[i] ?? presigned[i]
     if (!s) throw new Error(`transaction ${i + 1} was not signed`)
+    if (mine.includes(i) && algosdk.decodeSignedTransaction(s).txn.txID() !== expected[i])
+      throw new Error('wallet returned a different transaction')
     return s
   })
 }

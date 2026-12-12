@@ -1,4 +1,4 @@
-set -eu
+set -euo pipefail
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 fail() { echo "NodeUp: $*" >&2; exit 1; }
@@ -6,7 +6,8 @@ g() { if [ -n "${NUP_CONTAINER:-}" ]; then docker exec "$NUP_CONTAINER" goal "$@
 if [ "${NUP_REST:-0}" = 1 ]; then
     for host in https://@NETWORK@-api.algonode.cloud https://@NETWORK@-api.4160.nodely.dev; do
         curl -qfsS --proto '=https' "$host/v2/transactions/params" | jq -e '."genesis-hash"=="@GENESIS@"' >/dev/null
-        round=$(curl -qfsS --proto '=https' "$host/v2/status" | jq -er 'select(."catchup-time"==0) | ."last-round"')
+        round=$(curl -qfsS --proto '=https' "$host/v2/status" | jq -er 'select(."catchup-time"==0) | ."last-round" | numbers')
+        [[ $round =~ ^[1-9][0-9]*$ ]] || fail "invalid node round"
         curl -qfsS --proto '=https' "$host/v2/blocks/$round?format=json" | jq -e '(.block.ts-now)|(. > -90 and . < 90)' >/dev/null
         digest=$(curl -qfsS --proto '=https' "$host/v2/applications/@REGISTRY@/box?name=str:install.sh" | jq -er '.value | @base64d')
         [ "${pin-$digest}" = "$digest" ] || fail "registry responses disagree"

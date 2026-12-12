@@ -77,7 +77,7 @@
         <tr><td><code>--yes</code></td><td><code>-Yes</code></td><td>Automated setup without prompting</td></tr>
         <tr><td><code>--telemetry off</code></td><td><code>-Telemetry off</code></td><td>Leave Nodely telemetry off; the local log is the only progress record</td></tr>
         <tr><td><code>--delegate falcon</code></td><td><code>-Delegate falcon</code></td><td>Falcon-1024 delegate instead of an Ed25519 Pera Wallet account</td></tr>
-        <tr><td><code>--expiry 1y</code></td><td><code>-Expiry 1y</code></td><td>How long the delegated authority lasts: <code>90d</code>, <code>1y</code> or <code>2y</code></td></tr>
+        <tr><td><code>--expiry ROUND</code></td><td><code>-Expiry ROUND</code></td><td>Last round of delegated authority. The default adds 31,536,000 rounds to the current round.</td></tr>
         <tr><td><code>--token HEX</code></td><td><code>-Token HEX</code></td><td>Ignored; kept for older one-liners</td></tr>
       </tbody>
     </table>

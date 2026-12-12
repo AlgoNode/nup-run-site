@@ -5,6 +5,7 @@ if ($env:NUP_REST -eq '1') {
     foreach ($hostUrl in 'https://@NETWORK@-api.algonode.cloud','https://@NETWORK@-api.4160.nodely.dev') {
         if ((Invoke-RestMethod "$hostUrl/v2/transactions/params").'genesis-hash' -cne '@GENESIS@') { throw 'Wrong network' }
         $status=Invoke-RestMethod "$hostUrl/v2/status"
+        if ([string]$status.'last-round' -cnotmatch '\A[1-9][0-9]*\z') { throw 'Invalid node round' }
         $block=Invoke-RestMethod "$hostUrl/v2/blocks/$($status.'last-round')?format=json"
         if ($status.'catchup-time' -ne 0 -or [Math]::Abs([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()-$block.block.ts) -ge 90) { throw 'Node is stale' }
         $box=Invoke-RestMethod "$hostUrl/v2/applications/@REGISTRY@/box?name=str:install.ps1"

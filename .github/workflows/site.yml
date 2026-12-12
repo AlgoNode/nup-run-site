@@ -15,6 +15,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
+      - name: Reproduce installers from signed tags
+        run: bash tests/verify.sh
+      - name: Check Unix and Windows bootstrap commands
+        run: bash tests/bootstrap.sh
       - name: Test
         run: bash tests/site.sh
       - name: Deploy to nup.run
