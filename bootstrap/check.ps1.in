@@ -1,0 +1,29 @@
+$ErrorActionPreference='Stop'
+$goal=if ($env:NUP_GOAL) { $env:NUP_GOAL } else { 'goal.exe' }
+if ($env:NUP_REST -eq '1') {
+    $pin=$null
+    foreach ($hostUrl in 'https://@NETWORK@-api.algonode.cloud','https://@NETWORK@-api.4160.nodely.dev') {
+        if ((Invoke-RestMethod "$hostUrl/v2/transactions/params").'genesis-hash' -cne '@GENESIS@') { throw 'Wrong network' }
+        $status=Invoke-RestMethod "$hostUrl/v2/status"
+        if ([string]$status.'last-round' -cnotmatch '\A[1-9][0-9]*\z') { throw 'Invalid node round' }
+        $block=Invoke-RestMethod "$hostUrl/v2/blocks/$($status.'last-round')?format=json"
+        if ($status.'catchup-time' -ne 0 -or [Math]::Abs([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()-$block.block.ts) -ge 90) { throw 'Node is stale' }
+        $box=Invoke-RestMethod "$hostUrl/v2/applications/@REGISTRY@/box?name=str:install.ps1"
+        $digest=[Text.Encoding]::ASCII.GetString([Convert]::FromBase64String($box.value))
+        if ($null -ne $pin -and $pin -cne $digest) { throw 'Registry responses disagree' }
+        $pin=$digest
+    }
+} else {
+    $s=& $goal node status
+    if ($LASTEXITCODE -or $s -cnotcontains 'Genesis hash: @GENESIS@' -or !($s -match '^Time since last block: ([0-9]|[1-5][0-9])(\.[0-9]+)?s$') -or !($s -match '^Sync Time: 0(\.0+)?s$')) { throw 'Select a synced @NETWORK@ node with ALGORAND_DATA' }
+    $box=& $goal app box info --app-id @REGISTRY@ -n str:install.ps1
+    if ($LASTEXITCODE) { throw 'Registry read failed' }
+    $pin=($box -cmatch '^Value: str:') -creplace '^Value: str:','' -join ''
+}
+if ($pin -cnotmatch '\A[0-9a-f]{64}\z') { throw 'No approved installer' }
+$file=[IO.Path]::GetTempFileName()
+try {
+    Invoke-WebRequest -UseBasicParsing '@SITE@/install.ps1' -OutFile $file
+    if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $pin) { throw 'Unapproved installer' }
+    & ([scriptblock]::Create([IO.File]::ReadAllText($file))) @args
+} finally { Remove-Item -LiteralPath $file -Force }

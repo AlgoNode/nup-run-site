@@ -60,9 +60,9 @@ describe.skipIf(!run)('manual release bundles on a private ledger (NodeUp 0.5.8 
 
   async function send(txns: algosdk.Transaction[]): Promise<number> {
     const signed = txns.map((t) => algosdk.signTransaction(t, keyOf.get(t.sender.toString()) as Uint8Array).blob)
-    const r = await tx.submit(signed)
-    last = r.round
-    return r.round
+    const { txid } = await tx.algod.sendRawTransaction(signed).do()
+    last = Number((await algosdk.waitForConfirmation(tx.algod, txid, 8)).confirmedRound)
+    return last
   }
 
   beforeAll(async () => {

@@ -6,7 +6,7 @@
 import { sha512_256 } from '@noble/hashes/sha2.js'
 import { decode, decodeMulti, encode, IntMode } from 'algorand-msgpack'
 import algosdk from 'algosdk'
-import { concat, utf8 } from './chain'
+import { concat, hex, utf8 } from './chain'
 import { cfg } from './config'
 import arc56 from './generated/Updater.arc56.json'
 import { getSession } from './session'
@@ -188,8 +188,30 @@ export function eventDecoder(arc: { events?: EventJson[] }): (log: Uint8Array) =
 
 export const decodeEvent = eventDecoder(arc56 as unknown as { events?: EventJson[] })
 
+// Keep governance calls out of every wallet, request file and broadcast path, including mixed groups.
+// Validator bookings, cancellations and level changes are the only interactive gate calls.
+function validatorOnly(txns: algosdk.Transaction[]) {
+  for (const txn of txns) {
+    const app = txn.applicationCall
+    if (!app) continue
+    const arg = app.appArgs[0]
+    if (app.appIndex === BigInt(cfg.registry) && arg && hex(arg) === hex(utf8('settle'))) continue
+    if (
+      app.appIndex === BigInt(cfg.appId) &&
+      arg &&
+      ['bookNative', 'bookReti', 'cancel', 'cancelReti', 'setLevel'].some((name) => {
+        const selector = method(name)?.getSelector()
+        return selector && hex(selector) === hex(arg)
+      })
+    )
+      continue
+    throw new Error('Governance is read-only. Sign with goal on a trusted machine.')
+  }
+}
+
 /** goal's unsigned file: each transaction as a msgpack SignedTxn without a signature, concatenated. */
 export function exportUnsigned(txns: algosdk.Transaction[]): Uint8Array {
+  validatorOnly(txns)
   return concat(txns.map((txn) => algosdk.encodeMsgpack(new algosdk.SignedTransaction({ txn }))))
 }
 
@@ -233,12 +255,18 @@ export async function signWithWallet(
   mine: number[],
   presigned: (Uint8Array | null)[] = [],
 ): Promise<Uint8Array[]> {
-  const signer = getSession().signer
+  validatorOnly(txns)
+  const { address, signer } = getSession()
   if (!signer) throw new Error('connect a wallet first')
+  if (!address || mine.some((i) => txns[i]?.sender.toString() !== address))
+    throw new Error('connect the signing account shown in the review')
+  const expected = txns.map((txn) => txn.txID())
   const signed = await signer(txns, mine)
   return txns.map((_, i) => {
     const s = signed[i] ?? presigned[i]
     if (!s) throw new Error(`transaction ${i + 1} was not signed`)
+    if (mine.includes(i) && algosdk.decodeSignedTransaction(s).txn.txID() !== expected[i])
+      throw new Error('wallet returned a different transaction')
     return s
   })
 }
@@ -249,6 +277,14 @@ export interface Submitted {
 }
 
 export async function submit(signed: Uint8Array[]): Promise<Submitted> {
+  validatorOnly(
+    signed.flatMap((bytes) =>
+      splitFile(bytes).map((part) => {
+        const fields = decode(part, { useMap: true, intMode: IntMode.BIGINT }) as Map<string, unknown>
+        return algosdk.decodeUnsignedTransaction(encode(fields.get('txn'), { sortKeys: true }))
+      }),
+    ),
+  )
   const { txid } = await algod.sendRawTransaction(signed).do()
   const res = await algosdk.waitForConfirmation(algod, txid, 8)
   return { txid, round: Number(res.confirmedRound) }

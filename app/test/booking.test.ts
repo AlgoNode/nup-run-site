@@ -9,11 +9,13 @@
 import { expect, test } from 'bun:test'
 import algosdk from 'algosdk'
 import { b64 } from '../src/chain'
+import { cfg } from '../src/config'
 import { earlyKey, releaseKey } from '../src/contract'
 import { exportUnsigned, splitFile } from '../src/tx'
 import { bookingGroup, bookingInput, cancelGroup, cancelInput, Refusal } from '../src/validator/build'
 import { type Chain, findNodes, readChain } from '../src/validator/find'
 import { decodePermit, permitDeposit } from '../src/validator/layout'
+import { levelGroup } from '../src/validator/level'
 import type { Source } from '../src/validator/source'
 
 const dir = `${import.meta.dir}/fixtures/booking`
@@ -72,7 +74,13 @@ async function build(kind: string, query: string, requested: bigint) {
   if (!release) throw new Error('release not found')
   const input = bookingInput(chain, node, { release, expiry: 800, requested }, f.minFee)
   const notes = f.notes.length === 2 ? f.notes : [new Uint8Array(), f.notes[0] as Uint8Array]
-  return { f, chain, node, input, file: exportUnsigned(bookingGroup(input, f.sp, notes)) }
+  const previous = cfg.appId
+  try {
+    cfg.appId = Number(env.gate)
+    return { f, chain, node, input, file: exportUnsigned(bookingGroup(input, f.sp, notes)) }
+  } finally {
+    cfg.appId = previous
+  }
 }
 
 test('native first booking matches the CLI file byte for byte (no deposit after the opt-in, bookNative, mode 0)', async () => {
@@ -248,3 +256,44 @@ test.skipIf(process.env.NUP_LIVE !== '1')(
   },
   60_000,
 )
+
+test('automatic levels pay the exact outstanding deposits and preserve a decline across level changes', async () => {
+  for (const [kind, query, total] of [
+    ['native', env.owner as string, 199900],
+    ['reti', '1', 203100],
+  ] as const) {
+    const { chain, node, f } = await build(kind, query, 0n)
+    const blank = { ...node, level: null, receipt: null }
+    const first = levelGroup(chain, blank, { level: 1, platform: 4 }, f.sp)
+    expect(first.deposit).toBe(total)
+    expect(first.txns[0]?.payment?.amount).toBe(BigInt(total))
+    expect(first.txns[0]?.payment?.receiver.toString()).toBe(algosdk.getApplicationAddress(chain.gate.id).toString())
+    expect(first.txns[1]?.fee).toBe(20000n)
+    expect(first.txns[0]?.group).toEqual(first.txns[1]?.group)
+    expect(first.txns.every((t) => t.sender.toString() === node.delegate && !t.rekeyTo)).toBe(true)
+    expect(() => levelGroup(chain, blank, { decline: '00'.repeat(32) }, f.sp)).toThrow('set a level')
+    expect(() => levelGroup(chain, blank, { level: 4, platform: 4 }, f.sp)).toThrow('invalid level')
+    expect(() => levelGroup(chain, blank, { level: 1, platform: 99 }, f.sp)).toThrow('platform')
+    expect(() => levelGroup(chain, { ...blank, grants: [null] }, { level: 1, platform: 4 }, f.sp)).toThrow('renew')
+    expect(() => levelGroup(chain, blank, { level: 1, platform: 4 }, { ...f.sp, minFee: 999999n })).toThrow(
+      'network fee',
+    )
+  }
+  const { chain, node, f } = await build('native', env.owner as string, 0n)
+  expect(() => levelGroup(chain, node, { decline: 'f'.repeat(63) }, f.sp)).toThrow('64-digit')
+  const declined = levelGroup(chain, node, { decline: 'ab'.repeat(32) }, f.sp)
+  expect(declined.txns).toHaveLength(1)
+  expect(declined.txns[0]?.applicationCall?.appArgs.slice(6)).toEqual([
+    Uint8Array.of(1),
+    Uint8Array.of(4),
+    new Uint8Array(32).fill(0xab),
+  ])
+  if (!node.level) throw new Error('expected a level')
+  const known = { ...node, level: { ...node.level, declined: declined.declined } }
+  const manual = levelGroup(chain, known, { level: 0, platform: 4 }, f.sp)
+  expect(manual.removing).toBe(false)
+  expect(manual.declined).toEqual(declined.declined)
+  const clear = levelGroup(chain, { ...known, level: { ...known.level, level: 0 } }, { decline: '0'.repeat(64) }, f.sp)
+  expect(clear.removing).toBe(true)
+  expect(clear.deposit).toBe(0)
+})

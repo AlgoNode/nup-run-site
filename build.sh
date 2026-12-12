@@ -3,12 +3,14 @@
 #   ./build.sh NETWORK OUTDIR
 # NETWORK names networks/NETWORK.env, which pins UPDATER_VERSION. The installers come from that NodeUp
 # GitHub release: its SHA256SUMS must carry a good signature from the release key in keys/, and the archive
-# must match it, so the site serves exactly the signed release's scripts.
+# must match it, with a reviewed security backport for v0.5.8.
 # Manifests in m/ must be named <sha256 of their bytes>.json.
 set -euo pipefail
 cd "$(dirname "$0")"
-[[ $# -eq 2 ]] || { echo 'usage: ./build.sh NETWORK OUTDIR' >&2; exit 2; }
+[[ $# -eq 2 || ( $# -eq 3 && $3 == --installers-only ) ]] || { echo 'usage: ./build.sh NETWORK OUTDIR [--installers-only]' >&2; exit 2; }
 name=$1 out=$2
+[[ $name =~ ^[a-z][a-z0-9-]*$ ]] || exit 2
+export LC_ALL=C
 release_fingerprint=B13C12D9898E128C1136B022931AB1B112491E63
 env=networks/$name.env
 [[ -f $env ]] || { echo "no $env" >&2; exit 1; }
@@ -27,24 +29,35 @@ cache=.cache/$tag
 archive=nodely-updater-$version.tar.gz
 mkdir -p "$cache"
 for f in "$archive" SHA256SUMS SHA256SUMS.asc; do
-    [[ -s $cache/$f ]] || curl -fsSL --proto '=https' -o "$cache/$f" \
+    [[ -s $cache/$f ]] || curl -qfsSL --proto '=https' -o "$cache/$f" \
         "https://github.com/AlgoNode/nodely-updater/releases/download/$tag/$f"
 done
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
-gpg --batch --quiet --dearmor < keys/updater-release.asc > "$work/release.gpg"
-gpg --batch --with-colons --show-keys keys/updater-release.asc | grep -q "^fpr:::::::::$release_fingerprint:" ||
-    { echo 'keys/updater-release.asc is not the NodeUp release key' >&2; exit 1; }
-gpgv --keyring "$work/release.gpg" "$cache/SHA256SUMS.asc" "$cache/SHA256SUMS" 2>/dev/null ||
+export GNUPGHOME=$work
+gpg --no-options --batch --quiet --dearmor < keys/updater-release.asc > "$work/release.gpg"
+gpgv --status-fd 1 --keyring "$work/release.gpg" "$cache/SHA256SUMS.asc" "$cache/SHA256SUMS" 2>/dev/null |
+    awk -v f="$release_fingerprint" '$2=="VALIDSIG" && $NF==f { ok=1 } END { exit !ok }' ||
     { echo "$tag SHA256SUMS lacks a good release-key signature" >&2; exit 1; }
-(cd "$cache" && sha256sum --quiet -c SHA256SUMS) || { echo "$tag archive does not match SHA256SUMS" >&2; exit 1; }
+SHA_ARCHIVE=$(sha256sum "$cache/$archive" | cut -d' ' -f1)
+awk -v n="$archive" -v pin="$SHA_ARCHIVE" '$2==n { count++; if ($0!=pin "  " n) bad=1 }
+    END { exit (count!=1 || bad) }' "$cache/SHA256SUMS" ||
+    { echo "$tag archive does not match signed SHA256SUMS" >&2; exit 1; }
 tar -xzf "$cache/$archive" -C "$work"
 src=$work/nodely-updater-$version
 [[ $(cat "$src/lib/VERSION") == "$version" ]] || { echo "$tag does not carry lib/VERSION $version" >&2; exit 1; }
 
+# Backport mandatory signatures and digest pinning until the next signed NodeUp release.
+if [[ $tag == v0.5.8 ]]; then
+    patch --quiet --batch --forward --fuzz=0 -p1 -d "$src" < v0.5.8-installer.patch
+fi
+for f in install-linux.sh install-macos.sh; do grep -q -- '--archive-sha256)' "$src/$f"; done
+# shellcheck disable=SC2016
+grep -qF '[string]$ArchiveSha256' "$src/install-windows.ps1"
+
 rm -rf "$out"; mkdir -p "$out/m"
 abs_out=$(realpath "$out")
 fill() {
-    sed -e "s|@SITE@|$SITE|g" -e "s|@NETWORK@|$NETWORK|g" -e "s|@NETWORK_LABEL@|$NETWORK_LABEL|g" \
+    sed -e "s|@SHA_ARCHIVE@|$SHA_ARCHIVE|g" -e "s|@SITE@|$SITE|g" -e "s|@NETWORK@|$NETWORK|g" -e "s|@NETWORK_LABEL@|$NETWORK_LABEL|g" \
         -e "s|@APP_ID@|$APP_ID|g" -e "s|@CREATOR@|$CREATOR|g" -e "s|@MIRROR@|$MIRROR|g" -e "s|@VERSION@|$version|g" \
         -e "s|@SHA_MACOS@|$SHA_MACOS|g" -e "s|@SHA_LINUX@|$SHA_LINUX|g" -e "s|@SHA_WINDOWS@|$SHA_WINDOWS|g" "$1"
 }
@@ -54,6 +67,10 @@ SHA_LINUX=$(sha256sum "$out/install-linux.sh" | cut -d' ' -f1)
 SHA_WINDOWS=$(sha256sum "$out/install-windows.ps1" | cut -d' ' -f1)
 fill install.sh.in > "$out/install.sh"
 fill install.ps1.in > "$out/install.ps1"
+if [[ ${3:-} == --installers-only ]]; then
+    (cd "$out" && sha256sum install.sh install.ps1)
+    exit
+fi
 cp site.css site.js 404.html _headers nodely.svg manifest.webmanifest "$out/"
 cp -r fonts icons "$out/"
 
@@ -78,6 +95,7 @@ ticker=$(cd "$out" && find . -type f \( -name 'install*' -o -path './m/*' \) -pr
     awk '{printf "<span><b>%s</b>%s</span>", $2, $1}')
 ticker=$ticker$ticker
 fill index.html.in | awk -v t="$ticker" -v h="$app_head" '{gsub(/@TICKER@/, t); gsub(/@APP_HEAD@/, h); print}' > "$out/index.html"
+python3 bootstrap/render.py "$NETWORK" "${INSTALLER_APP_ID:-}" "$SITE" "$out/index.html"
 if grep -l '@[A-Z_]*@' "$out/index.html" "$out/install.sh" "$out/install.ps1"; then echo 'unfilled placeholder' >&2; exit 1; fi
 # The service worker precaches the finished shell; the local copy inlines the finished page.
 (cd app && bun scripts/sw.ts "$abs_out" >/dev/null && bun scripts/local.ts "$abs_out" >/dev/null)

@@ -46,21 +46,21 @@
 
   <div role="tabpanel" id="p-linux" aria-labelledby="t-linux">
     <div class="term"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
-      <div class="term-line"><pre><code><span class="k">curl</span> -fsSL https://nup.run/install.sh | <span class="k">sudo bash</span></code></pre><button class="copy" type="button" aria-label="Copy command">Copy</button></div></div>
+      <div class="term-line"><pre><code>@CHECK_SH@</code></pre><button class="copy" type="button" aria-label="Copy command">Copy</button></div></div>
     <p class="fine">DEB package, FUNC or a standalone node (WSL: <a href="https://github.com/AlgoNode/nodely-updater/blob/v@VERSION@/docs/install/wsl.md">its own guide</a>). Installs a five-minute systemd timer.</p>
   </div>
   <div role="tabpanel" id="p-macos" aria-labelledby="t-macos" hidden>
     <div class="term"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
-      <div class="term-line"><pre><code><span class="k">curl</span> -fsSL https://nup.run/install.sh | <span class="k">sudo bash</span></code></pre><button class="copy" type="button" aria-label="Copy command">Copy</button></div></div>
+      <div class="term-line"><pre><code>@CHECK_SH@</code></pre><button class="copy" type="button" aria-label="Copy command">Copy</button></div></div>
     <p class="fine">Homebrew or FUNC node, Intel or Apple Silicon. Installs a five-minute LaunchDaemon.</p>
   </div>
   <div role="tabpanel" id="p-windows" aria-labelledby="t-windows" hidden>
     <div class="term"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
-      <div class="term-line"><pre><code><span class="k">irm</span> https://nup.run/install.ps1 | <span class="k">iex</span></code></pre><button class="copy" type="button" aria-label="Copy command">Copy</button></div></div>
+      <div class="term-line"><pre><code>@CHECK_PS1@</code></pre><button class="copy" type="button" aria-label="Copy command">Copy</button></div></div>
     <p class="fine">Elevated Windows PowerShell 5.1 or newer, native FUNC node. Registers a five-minute task as SYSTEM.</p>
   </div>
 
-  <p class="needs">Run it on the host of a running, synced validator with an active participation key. The installer shows every step and asks for automated or custom setup before it changes anything.</p>
+  <p class="needs">Compare the command and registry ID with the signed site tag before using it. Install GnuPG and run it on the host of a running, synced validator with an active participation key. The installer shows every step and asks for automated or custom setup before it changes anything.</p>
 
   <nav class="links">
     <a href="https://github.com/AlgoNode/nodely-updater/blob/v@VERSION@/docs/USER-GUIDE.md">Guides &amp; documentation</a>
@@ -69,7 +69,7 @@
 
   <details class="card">
     <summary>Options</summary>
-    <p>Pass options after <code>bash -s --</code>, for example <code>curl -fsSL https://nup.run/install.sh | sudo bash -s -- --plan</code>. On Windows: <code>&amp; ([scriptblock]::Create((irm https://nup.run/install.ps1))) -Plan</code>.</p>
+    <p>Append <code>--plan</code> (Windows <code>-Plan</code>) to verify the node without installing. Select the synced node with <code>ALGORAND_DATA</code>. Set <code>NUP_GOAL</code> for FUNC or <code>NUP_CONTAINER</code> for a NodeKit container on Unix. Set <code>NUP_REST=1</code> for two public endpoints to agree if goal is unavailable. Unix REST mode requires jq.</p>
     <table>
       <thead><tr><th>macOS / Linux</th><th>Windows</th><th>Effect</th></tr></thead>
       <tbody>
@@ -77,7 +77,7 @@
         <tr><td><code>--yes</code></td><td><code>-Yes</code></td><td>Automated setup without prompting</td></tr>
         <tr><td><code>--telemetry off</code></td><td><code>-Telemetry off</code></td><td>Leave Nodely telemetry off; the local log is the only progress record</td></tr>
         <tr><td><code>--delegate falcon</code></td><td><code>-Delegate falcon</code></td><td>Falcon-1024 delegate instead of an Ed25519 Pera Wallet account</td></tr>
-        <tr><td><code>--expiry 1y</code></td><td><code>-Expiry 1y</code></td><td>How long the delegated authority lasts: <code>90d</code>, <code>1y</code> or <code>2y</code></td></tr>
+        <tr><td><code>--expiry ROUND</code></td><td><code>-Expiry ROUND</code></td><td>Last round of delegated authority. The default adds 31,536,000 rounds to the current round.</td></tr>
         <tr><td><code>--token HEX</code></td><td><code>-Token HEX</code></td><td>Ignored; kept for older one-liners</td></tr>
       </tbody>
     </table>

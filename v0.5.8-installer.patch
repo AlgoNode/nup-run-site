@@ -1,0 +1,361 @@
+diff --git a/install-linux.sh b/install-linux.sh
+index 951e432..0b6493e 100755
+--- a/install-linux.sh
++++ b/install-linux.sh
+@@ -2,7 +2,5 @@
+ # NodeUp one-line installer for Ubuntu and Debian. Runs under Bash 3.2+.
+ #
+-#   curl -fsSL https://raw.githubusercontent.com/AlgoNode/nodely-updater/main/install-linux.sh |
+-#     sudo bash -s -- --app-id APP_ID --creator CREATOR_ADDRESS --mirror HTTPS_MANIFEST_MIRROR \
+-#                      [--public-name NAME]
++#   Run from a verified dispatcher. See contract/installer/README.md.
+ #
+ # It refuses before downloading unless a running, synchronized node holds an
+@@ -25,5 +23,5 @@ one_year_rounds=31536000
+ app_id='' creator='' mirror='' token='' public_name=''
+ telemetry=on delegate=ed25519 expiry_spec=1y
+-setup=auto no_prompt=false plan_only=false pinned_version=''
++setup=auto no_prompt=false plan_only=false pinned_version='' archive_sha256=''
+
+ usage() {
+@@ -39,5 +37,6 @@ Usage: install-linux.sh --app-id ID --creator ADDRESS --mirror HTTPS_URL [option
+   --delegate ed25519|falcon|ADDRESS   Delegate wallet to enroll (default ed25519)
+   --expiry ROUND|90d|1y|2y            Last round of delegated authority (default 1y)
+-  --version X.Y.Z        Require a specific NodeUp release
++  --version X.Y.Z        Required NodeUp release (except --plan)
++  --archive-sha256 HEX   Required SHA-256 from the approved dispatcher
+   --release-base URL     Fetch the release from a mirror instead of GitHub
+   --yes                  Automated setup without prompting
+@@ -53,5 +52,5 @@ step() { printf '\n%s\n' "$1" >&2; }
+ while (( $# )); do
+     case $1 in
+-        --app-id|--creator|--mirror|--token|--public-name|--telemetry|--delegate|--expiry|--version|--release-base)
++        --app-id|--creator|--mirror|--token|--public-name|--telemetry|--delegate|--expiry|--version|--archive-sha256|--release-base)
+             (( $# >= 2 )) && [[ -n $2 ]] || die "missing value for $1"
+             case $1 in
+@@ -60,4 +59,5 @@ while (( $# )); do
+                 --telemetry) telemetry=$2;; --delegate) delegate=$2;;
+                 --expiry) expiry_spec=$2;; --version) pinned_version=${2#v};;
++                --archive-sha256) archive_sha256=$2;;
+                 --release-base) release_base=${2%/};;
+             esac
+@@ -75,4 +75,8 @@ done
+ [[ $expiry_spec == 90d || $expiry_spec == 1y || $expiry_spec == 2y || $expiry_spec =~ ^[1-9][0-9]{0,14}$ ]] || die 'expiry must be a round or 90d, 1y or 2y'
+ [[ -z $public_name ]] || { [[ ${#public_name} -le 254 && $public_name != *[[:cntrl:]]* ]] || die 'invalid public name'; }
++if [[ $plan_only == false ]]; then
++    [[ $pinned_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $archive_sha256 =~ ^[0-9a-f]{64}$ ]] ||
++        die 'installation requires --version and --archive-sha256 from an approved dispatcher'
++fi
+ case $release_base in
+     https://*) release_proto='=https';;
+@@ -83,5 +87,5 @@ esac
+
+ [[ $(uname -s) == Linux ]] || die 'this installer is for Linux'
+-(( EUID == 0 )) || die 'run as root: curl ... | sudo bash -s -- --app-id ... --creator ... --mirror ...'
++(( EUID == 0 )) || die 'run the verified bootstrap command with sudo available'
+ if [[ -r /etc/os-release ]]; then
+     . /etc/os-release
+@@ -110,6 +114,4 @@ tmp=$(mktemp -d) || die 'cannot create a temporary directory'
+ cleanup() {
+     local rc=$?
+-    case ${GNUPGHOME:-} in /private/tmp/nodeup-gpg.*|/tmp/nodeup-gpg.*) rm -rf -- "$GNUPGHOME";; esac
+-    [[ -z ${GNUPGHOME:-} ]] || unset GNUPGHOME
+     rm -rf -- "$tmp"
+     return "$rc"
+@@ -347,26 +349,18 @@ expiry_round() {
+
+ fetch_release() {
+-    local signature=false
++    local actual
++    command -v gpg >/dev/null 2>&1 || die 'install GnuPG to verify the NodeUp release signature'
++    version=$pinned_version
++    release_name=nodely-updater-$version.tar.gz
+     step '📦  Downloading and verifying the NodeUp release'
+     curl -q -fsSL --proto "$release_proto" --connect-timeout 12 --max-time 60 \
+         -o "$tmp/SHA256SUMS" -- "$release_base/SHA256SUMS" ||
+         die 'cannot download SHA256SUMS'
+-    release_name=$(awk '$2 ~ /^nodely-updater-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz$/ {print $2; exit}' "$tmp/SHA256SUMS") || die 'no NodeUp archive in SHA256SUMS'
+-    [[ -n $release_name ]] || die 'no NodeUp archive in SHA256SUMS'
+-    version=${release_name#nodely-updater-}; version=${version%.tar.gz}
+-    [[ -z $pinned_version || $version == "$pinned_version" ]] || die "latest release is $version, not $pinned_version"
+-    curl -q -fsSL --proto "$release_proto" --connect-timeout 12 --max-time 300 \
+-        -o "$tmp/$release_name" -- "$release_base/$release_name" || die 'cannot download the release archive'
+-    awk -v n="$release_name" '$2==n {print; found++} END {exit !found}' "$tmp/SHA256SUMS" > "$tmp/archive.sums" ||
+-        die "SHA256SUMS does not name $release_name"
+-    ( cd "$tmp" && sha256sum -c archive.sums ) >/dev/null 2>&1 || die 'release archive digest mismatch'
+-    if curl -q -fsSL --proto "$release_proto" --connect-timeout 12 --max-time 60 \
+-        -o "$tmp/SHA256SUMS.asc" -- "$release_base/SHA256SUMS.asc"; then
+-        signature=true
+-    fi
+-    if [[ $signature == true ]] && command -v gpg >/dev/null 2>&1; then
+-        GNUPGHOME=/tmp/nodeup-gpg.$$; export GNUPGHOME
+-        mkdir -m 700 "$GNUPGHOME"
+-        gpg --batch --quiet --import <<'EOF'
++    curl -q -fsSL --proto "$release_proto" --connect-timeout 12 --max-time 60 \
++        -o "$tmp/SHA256SUMS.asc" -- "$release_base/SHA256SUMS.asc" || die 'cannot download SHA256SUMS.asc'
++    # Only the embedded public key is trusted. Never use or clean up the caller's keyring.
++    mkdir -m 700 "$tmp/gnupg"
++    local gpg_args=(--no-options --batch --no-autostart --homedir "$tmp/gnupg")
++    gpg "${gpg_args[@]}" --quiet --import <<'EOF'
+ -----BEGIN PGP PUBLIC KEY BLOCK-----
+
+@@ -384,13 +378,15 @@ SR5jBQJnhBLMAhsMBQkFo5qAAAoJEJMasbESSR5jHeYBANxUhi6QevxUv2TDxXE7
+ -----END PGP PUBLIC KEY BLOCK-----
+ EOF
+-        gpg --batch --verify "$tmp/SHA256SUMS.asc" "$tmp/SHA256SUMS" >/dev/null 2>&1 ||
+-            die 'release signature does not verify against the NodeUp release key'
+-        say '🔏' "Signature verified for $release_fingerprint"
+-        unset GNUPGHOME
+-    elif [[ $signature == true ]]; then
+-        say '⚠️ ' 'gpg is unavailable: verified the archive digest only'
+-    else
+-        say '⚠️ ' 'no SHA256SUMS.asc at this mirror: verified the archive digest only'
+-    fi
++    gpg "${gpg_args[@]}" --verify "$tmp/SHA256SUMS.asc" "$tmp/SHA256SUMS" >/dev/null 2>&1 ||
++        die 'release signature does not verify against the NodeUp release key'
++    say '🔏' "Signature verified for $release_fingerprint"
++    awk -v n="$release_name" -v pin="$archive_sha256" '
++        $2 == n { count++; if ($0 != pin "  " n) bad=1 }
++        END { exit (count != 1 || bad) }' "$tmp/SHA256SUMS" ||
++        die 'signed archive checksum does not match the pinned release'
++    curl -q -fsSL --proto "$release_proto" --connect-timeout 12 --max-time 300 \
++        -o "$tmp/$release_name" -- "$release_base/$release_name" || die 'cannot download the release archive'
++    actual=$(sha256sum "$tmp/$release_name")
++    [[ ${actual%% *} == "$archive_sha256" ]] || die 'release archive digest mismatch'
+     say '✅' "NodeUp $version downloaded and verified"
+ }
+diff --git a/install-macos.sh b/install-macos.sh
+index bf1f042..6426b21 100755
+--- a/install-macos.sh
++++ b/install-macos.sh
+@@ -2,7 +2,5 @@
+ # NodeUp one-line installer for macOS. Runs under the system Bash 3.2.
+ #
+-#   curl -fsSL https://raw.githubusercontent.com/AlgoNode/nodely-updater/main/install-macos.sh |
+-#     sudo bash -s -- --app-id APP_ID --creator CREATOR_ADDRESS --mirror HTTPS_MANIFEST_MIRROR \
+-#                      [--public-name NAME]
++#   Run from a verified dispatcher. See contract/installer/README.md.
+ #
+ # It refuses before downloading unless a running, synchronized node holds an
+@@ -28,5 +26,5 @@ one_year_rounds=31536000
+ app_id='' creator='' mirror='' token='' public_name=''
+ telemetry=on delegate=ed25519 expiry_spec=1y
+-setup=auto no_prompt=false plan_only=false pinned_version=''
++setup=auto no_prompt=false plan_only=false pinned_version='' archive_sha256=''
+ brew_bin='' brew_owner=''
+
+@@ -43,5 +41,6 @@ Usage: install-macos.sh --app-id ID --creator ADDRESS --mirror HTTPS_URL [option
+   --delegate ed25519|falcon|ADDRESS   Delegate wallet to enroll (default ed25519)
+   --expiry ROUND|90d|1y|2y            Last round of delegated authority (default 1y)
+-  --version X.Y.Z        Require a specific NodeUp release
++  --version X.Y.Z        Required NodeUp release (except --plan)
++  --archive-sha256 HEX   Required SHA-256 from the approved dispatcher
+   --release-base URL     Fetch the release from a mirror instead of GitHub
+   --yes                  Automated setup without prompting
+@@ -57,5 +56,5 @@ step() { printf '\n%s\n' "$1" >&2; }
+ while (( $# )); do
+     case $1 in
+-        --app-id|--creator|--mirror|--token|--public-name|--telemetry|--delegate|--expiry|--version|--release-base)
++        --app-id|--creator|--mirror|--token|--public-name|--telemetry|--delegate|--expiry|--version|--archive-sha256|--release-base)
+             (( $# >= 2 )) && [[ -n $2 ]] || die "missing value for $1"
+             case $1 in
+@@ -64,4 +63,5 @@ while (( $# )); do
+                 --telemetry) telemetry=$2;; --delegate) delegate=$2;;
+                 --expiry) expiry_spec=$2;; --version) pinned_version=${2#v};;
++                --archive-sha256) archive_sha256=$2;;
+                 --release-base) release_base=${2%/};;
+             esac
+@@ -79,4 +79,8 @@ done
+ [[ $expiry_spec == 90d || $expiry_spec == 1y || $expiry_spec == 2y || $expiry_spec =~ ^[1-9][0-9]{0,14}$ ]] || die 'expiry must be a round or 90d, 1y or 2y'
+ [[ -z $public_name ]] || { [[ ${#public_name} -le 254 && $public_name != *[[:cntrl:]]* ]] || die 'invalid public name'; }
++if [[ $plan_only == false ]]; then
++    [[ $pinned_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $archive_sha256 =~ ^[0-9a-f]{64}$ ]] ||
++        die 'installation requires --version and --archive-sha256 from an approved dispatcher'
++fi
+ case $release_base in
+     https://*) release_proto='=https';;
+@@ -87,5 +91,5 @@ esac
+
+ [[ $(uname -s) == Darwin ]] || die 'this installer is for macOS'
+-(( EUID == 0 )) || die 'run as root: curl ... | sudo bash -s -- --app-id ... --creator ... --mirror ...'
++(( EUID == 0 )) || die 'run the verified bootstrap command with sudo available'
+
+ prompt_fd=''
+@@ -106,6 +110,4 @@ tmp=$(mktemp -d "${TMPDIR:-/private/tmp}/nodeup-install.XXXXXXXX") || die 'canno
+ cleanup() {
+     local rc=$?
+-    case ${GNUPGHOME:-} in /private/tmp/nodeup-gpg.*|/tmp/nodeup-gpg.*) rm -rf -- "$GNUPGHOME";; esac
+-    [[ -z ${GNUPGHOME:-} ]] || unset GNUPGHOME
+     rm -rf -- "$tmp"
+     return "$rc"
+@@ -390,26 +392,18 @@ expiry_round() {
+
+ fetch_release() {
+-    local signature=false
++    local actual
++    command -v gpg >/dev/null 2>&1 || die 'install GnuPG to verify the NodeUp release signature'
++    version=$pinned_version
++    release_name=nodely-updater-$version.tar.gz
+     step '📦  Downloading and verifying the NodeUp release'
+     curl -q -fsSL --proto "$release_proto" --connect-timeout 12 --max-time 60 \
+         -o "$tmp/SHA256SUMS" -- "$release_base/SHA256SUMS" ||
+         die 'cannot download SHA256SUMS'
+-    release_name=$(awk '$2 ~ /^nodely-updater-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz$/ {print $2; exit}' "$tmp/SHA256SUMS") || die 'no NodeUp archive in SHA256SUMS'
+-    [[ -n $release_name ]] || die 'no NodeUp archive in SHA256SUMS'
+-    version=${release_name#nodely-updater-}; version=${version%.tar.gz}
+-    [[ -z $pinned_version || $version == "$pinned_version" ]] || die "latest release is $version, not $pinned_version"
+-    curl -q -fsSL --proto "$release_proto" --connect-timeout 12 --max-time 300 \
+-        -o "$tmp/$release_name" -- "$release_base/$release_name" || die 'cannot download the release archive'
+-    awk -v n="$release_name" '$2==n {print; found++} END {exit !found}' "$tmp/SHA256SUMS" > "$tmp/archive.sums" ||
+-        die "SHA256SUMS does not name $release_name"
+-    ( cd "$tmp" && shasum -a 256 -c archive.sums ) >/dev/null 2>&1 || die 'release archive digest mismatch'
+-    if curl -q -fsSL --proto "$release_proto" --connect-timeout 12 --max-time 60 \
+-        -o "$tmp/SHA256SUMS.asc" -- "$release_base/SHA256SUMS.asc"; then
+-        signature=true
+-    fi
+-    if [[ $signature == true ]] && command -v gpg >/dev/null 2>&1; then
+-        GNUPGHOME=/private/tmp/nodeup-gpg.$$; export GNUPGHOME
+-        mkdir -m 700 "$GNUPGHOME"
+-        gpg --batch --quiet --import <<'EOF'
++    curl -q -fsSL --proto "$release_proto" --connect-timeout 12 --max-time 60 \
++        -o "$tmp/SHA256SUMS.asc" -- "$release_base/SHA256SUMS.asc" || die 'cannot download SHA256SUMS.asc'
++    # Only the embedded public key is trusted. Never use or clean up the caller's keyring.
++    mkdir -m 700 "$tmp/gnupg"
++    local gpg_args=(--no-options --batch --no-autostart --homedir "$tmp/gnupg")
++    gpg "${gpg_args[@]}" --quiet --import <<'EOF'
+ -----BEGIN PGP PUBLIC KEY BLOCK-----
+
+@@ -427,13 +421,15 @@ SR5jBQJnhBLMAhsMBQkFo5qAAAoJEJMasbESSR5jHeYBANxUhi6QevxUv2TDxXE7
+ -----END PGP PUBLIC KEY BLOCK-----
+ EOF
+-        gpg --batch --verify "$tmp/SHA256SUMS.asc" "$tmp/SHA256SUMS" >/dev/null 2>&1 ||
+-            die 'release signature does not verify against the NodeUp release key'
+-        say '🔏' "Signature verified for $release_fingerprint"
+-        unset GNUPGHOME
+-    elif [[ $signature == true ]]; then
+-        say '⚠️ ' 'gpg is unavailable: verified the archive digest only'
+-    else
+-        say '⚠️ ' 'no SHA256SUMS.asc at this mirror: verified the archive digest only'
+-    fi
++    gpg "${gpg_args[@]}" --verify "$tmp/SHA256SUMS.asc" "$tmp/SHA256SUMS" >/dev/null 2>&1 ||
++        die 'release signature does not verify against the NodeUp release key'
++    say '🔏' "Signature verified for $release_fingerprint"
++    awk -v n="$release_name" -v pin="$archive_sha256" '
++        $2 == n { count++; if ($0 != pin "  " n) bad=1 }
++        END { exit (count != 1 || bad) }' "$tmp/SHA256SUMS" ||
++        die 'signed archive checksum does not match the pinned release'
++    curl -q -fsSL --proto "$release_proto" --connect-timeout 12 --max-time 300 \
++        -o "$tmp/$release_name" -- "$release_base/$release_name" || die 'cannot download the release archive'
++    actual=$(shasum -a 256 "$tmp/$release_name")
++    [[ ${actual%% *} == "$archive_sha256" ]] || die 'release archive digest mismatch'
+     say '✅' "NodeUp $version downloaded and verified"
+ }
+diff --git a/install-windows.ps1 b/install-windows.ps1
+index 2aeac48..6ce69f9 100644
+--- a/install-windows.ps1
++++ b/install-windows.ps1
+@@ -1,6 +1,5 @@
+ # NodeUp one-line installer for native Windows FUNC.
+ #
+-#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/AlgoNode/nodely-updater/main/install-windows.ps1))) `
+-#       -AppId APP_ID -Creator CREATOR_ADDRESS -Mirror HTTPS_MANIFEST_MIRROR
++#   Run from a verified dispatcher. See contract/installer/README.md.
+ #
+ # Run from an elevated, native 64-bit Windows PowerShell 5.1 or newer session.
+@@ -14,5 +13,5 @@ param(
+     [string]$AppId,[string]$Creator,[string]$Mirror,[string]$Token,[string]$PublicName,
+     [ValidateSet('on','off')][string]$Telemetry='on',
+-    [string]$Delegate='ed25519',[string]$Expiry='1y',[string]$Version,
++    [string]$Delegate='ed25519',[string]$Expiry='1y',[string]$Version,[string]$ArchiveSha256,
+     [string]$ReleaseBase='https://github.com/AlgoNode/nodely-updater/releases/latest/download',
+     [switch]$Yes,[switch]$Custom,[switch]$Plan
+@@ -73,4 +72,7 @@ if ($PSVersionTable.PSVersion.Major -lt 5 -or ($PSVersionTable.PSVersion.Major -
+ }
+
++if (!$Plan -and ($Version -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+\z' -or $ArchiveSha256 -cnotmatch '\A[0-9a-f]{64}\z')) {
++    Stop-With 'installation requires -Version and -ArchiveSha256 from an approved dispatcher'
++}
+ Show-Plan
+ if (!$Yes) {
+@@ -191,25 +193,16 @@ $null=[IO.Directory]::CreateDirectory($tmp)
+ try {
+     Step 'Downloading and verifying the NodeUp release'
+-    $sumsResponse=(Invoke-WebRequest -UseBasicParsing "$ReleaseBase/SHA256SUMS").Content
+-    if ($sumsResponse -is [byte[]]) { $sumsText=[Text.Encoding]::ASCII.GetString($sumsResponse) } else { $sumsText=[string]$sumsResponse }
+-    $line=($sumsText -split "`n" | Where-Object { $_ -match '^\s*[0-9a-f]{64}\s+nodely-updater-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz\s*$' } | Select-Object -First 1)
+-    if (!$line) { Stop-With 'no NodeUp archive in SHA256SUMS' }
+-    $parts=$line.Trim() -split '\s+'
+-    $expected=$parts[0].ToLowerInvariant(); $archive=$parts[1]
+-    $releaseVersion=($archive -replace '^nodely-updater-','') -replace '\.tar\.gz$',''
+-    if ($Version -and $Version -ne $releaseVersion) { Stop-With "latest release is $releaseVersion, not $Version" }
++    $gpg=Get-Command gpg.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
++    if (!$gpg) { Stop-With 'install GnuPG to verify the NodeUp release signature' }
++    $releaseVersion=$Version
++    $archive="nodely-updater-$Version.tar.gz"
+     $archivePath=Join-Path $tmp $archive
+-    Invoke-WebRequest -UseBasicParsing "$ReleaseBase/$archive" -OutFile $archivePath
+-    $actual=(Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+-    if ($actual -ne $expected) { Stop-With 'release archive digest mismatch' }
+     $ascPath=Join-Path $tmp 'SHA256SUMS.asc'
+-    $signature=$true
+-    try { Invoke-WebRequest -UseBasicParsing "$ReleaseBase/SHA256SUMS.asc" -OutFile $ascPath } catch { $signature=$false }
+-    [IO.File]::WriteAllText((Join-Path $tmp 'SHA256SUMS'),$sumsText)
+-    $gpg=Get-Command gpg.exe -ErrorAction SilentlyContinue
+-    if ($signature -and $gpg) {
+-        # $HOME is a read-only automatic variable: a variable of that name cannot be assigned.
+-        $gnupgHome=Join-Path $tmp 'gnupg'; $null=[IO.Directory]::CreateDirectory($gnupgHome)
+-        $key=@'
++    $sumsPath=Join-Path $tmp 'SHA256SUMS'
++    Invoke-WebRequest -UseBasicParsing "$ReleaseBase/SHA256SUMS" -OutFile $sumsPath
++    Invoke-WebRequest -UseBasicParsing "$ReleaseBase/SHA256SUMS.asc" -OutFile $ascPath
++    # $HOME is a read-only automatic variable: a variable of that name cannot be assigned.
++    $gnupgHome=Join-Path $tmp 'gnupg'; $null=[IO.Directory]::CreateDirectory($gnupgHome)
++    $key=@'
+ -----BEGIN PGP PUBLIC KEY BLOCK-----
+
+@@ -227,23 +220,26 @@ SR5jBQJnhBLMAhsMBQkFo5qAAAoJEJMasbESSR5jHeYBANxUhi6QevxUv2TDxXE7
+ -----END PGP PUBLIC KEY BLOCK-----
+ '@
+-        # The key goes to gpg as a file: once the console input code page is UTF-8, which gpg itself sets,
+-        # Windows PowerShell 5.1 puts a byte-order mark in front of anything piped to a program.
+-        $keyPath=Join-Path $tmp 'release-key.asc'; [IO.File]::WriteAllText($keyPath,$key,[Text.Encoding]::ASCII)
+-        # Windows PowerShell 5.1 turns gpg's stderr, written even for a good signature, into a terminating error.
+-        $preference=$ErrorActionPreference
+-        try {
+-            $ErrorActionPreference='Continue'
+-            & $gpg.Source --homedir $gnupgHome --batch --quiet --no-autostart --import $keyPath 2>$null
+-            $imported=$LASTEXITCODE
+-            & $gpg.Source --homedir $gnupgHome --batch --no-autostart --verify $ascPath (Join-Path $tmp 'SHA256SUMS') 2>$null
+-            $verified=$LASTEXITCODE
+-        } finally { $ErrorActionPreference=$preference }
+-        if ($imported -ne 0) { Stop-With 'could not import the NodeUp release key' }
+-        if ($verified -ne 0) { Stop-With 'release signature does not verify against the NodeUp release key' }
+-        Write-Line ([char]::ConvertFromUtf32(0x1F50F)) "Signature verified for $fingerprint"
+-    } elseif ($signature) {
+-        Write-Line ([char]::ConvertFromUtf32(0x26A0)) 'gpg.exe is unavailable: verified the archive digest only'
+-    } else {
+-        Write-Line ([char]::ConvertFromUtf32(0x26A0)) 'no SHA256SUMS.asc at this mirror: verified the archive digest only'
++    # The key goes to gpg as a file: once the console input code page is UTF-8, which gpg itself sets,
++    # Windows PowerShell 5.1 puts a byte-order mark in front of anything piped to a program.
++    $keyPath=Join-Path $tmp 'release-key.asc'; [IO.File]::WriteAllText($keyPath,$key,[Text.Encoding]::ASCII)
++    # Windows PowerShell 5.1 turns gpg's stderr, written even for a good signature, into a terminating error.
++    $preference=$ErrorActionPreference
++    try {
++        $ErrorActionPreference='Continue'
++        & $gpg.Source --no-options --homedir $gnupgHome --batch --quiet --no-autostart --import $keyPath 2>$null
++        $imported=$LASTEXITCODE
++        & $gpg.Source --no-options --homedir $gnupgHome --batch --no-autostart --verify $ascPath (Join-Path $tmp 'SHA256SUMS') 2>$null
++        $verified=$LASTEXITCODE
++    } finally { $ErrorActionPreference=$preference }
++    if ($imported -ne 0) { Stop-With 'could not import the NodeUp release key' }
++    if ($verified -ne 0) { Stop-With 'release signature does not verify against the NodeUp release key' }
++    Write-Line ([char]::ConvertFromUtf32(0x1F50F)) "Signature verified for $fingerprint"
++    $entries=@([IO.File]::ReadAllLines($sumsPath) | Where-Object { ($_ -split '\s+')[1] -ceq $archive })
++    if ($entries.Count -ne 1 -or $entries[0] -cne "$ArchiveSha256  $archive") {
++        Stop-With 'signed archive checksum does not match the pinned release'
++    }
++    Invoke-WebRequest -UseBasicParsing "$ReleaseBase/$archive" -OutFile $archivePath
++    if ((Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash -ne $ArchiveSha256) {
++        Stop-With 'release archive digest mismatch'
+     }
+     Write-Line ([char]::ConvertFromUtf32(0x2705)) "NodeUp $releaseVersion downloaded and verified"

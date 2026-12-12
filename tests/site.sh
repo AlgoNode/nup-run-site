@@ -18,6 +18,12 @@ for env in networks/*.env; do
         grep -Fq "Version = '$UPDATER_VERSION'; ReleaseBase = '$base'" "$site/install.ps1" || fail "$name install.ps1 is not pinned to $tag"
         mkdir "$out/$name-release"
         tar -xzf ".cache/$tag/nodely-updater-$UPDATER_VERSION.tar.gz" -C "$out/$name-release"
+        digest=$(sha256sum ".cache/$tag/nodely-updater-$UPDATER_VERSION.tar.gz" | cut -d' ' -f1)
+        grep -Fq -- "--archive-sha256 '$digest'" "$site/install.sh" || fail 'missing Unix archive pin'
+        grep -Fq "ArchiveSha256 = '$digest'" "$site/install.ps1" || fail 'missing Windows archive pin'
+        if [[ $tag == v0.5.8 ]]; then
+            patch --quiet --batch --forward --fuzz=0 -p1 -d "$out/$name-release/nodely-updater-$UPDATER_VERSION" < v0.5.8-installer.patch
+        fi
         for f in install-macos.sh install-linux.sh install-windows.ps1; do
             cmp -s "$site/$f" "$out/$name-release/nodely-updater-$UPDATER_VERSION/$f" || fail "$name $f differs from $tag"
             grep -Fq "$(sha256sum "$site/$f" | cut -d' ' -f1)" "$site/install.sh" "$site/install.ps1" || fail "$name: no dispatcher pins $f"
@@ -32,6 +38,7 @@ for env in networks/*.env; do
             [[ -f $out/$name-release/nodely-updater-$UPDATER_VERSION/$doc ]] || fail "$name page links $doc, which $tag lacks"
         done < <(grep -oE "nodely-updater/blob/$tag/[^\"]+" "$site/index.html" | cut -d/ -f4-)
         grep -Fq "<b>install.sh</b>$(sha256sum "$site/install.sh" | cut -d' ' -f1)" "$site/index.html" || fail 'ticker lacks the install.sh digest'
+        if grep -Eq "GovActions|AttestForm|ProposeForm" "app/.build/$name-manifest.json"; then fail "governance forms in app"; fi
         echo "PASS site: $name one-liners carry the gate and run the signed NodeUp $tag installers"
         # The app: its CSP lets it reach this network's endpoints, the worker never touches the installers, the
         # local copy is self-contained under a hash-only CSP, and the bundle stays within budget.

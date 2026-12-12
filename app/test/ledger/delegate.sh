@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Run only against the disposable dev-mode network created by the pinned NodeUp release.
+# Requires the CLI test dependencies, Bun, util-linux script and a checkout with the v0.5.8 tag.
+set -euo pipefail
+umask 077
+here=$(cd "$(dirname "$0")" && pwd)
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+repo=${1:-$here/../../../../nodeup}
+git -C "$repo" archive v0.5.8 | tar -xf - -C "$scratch"
+cd "$scratch"
+# Use the installer's actual Ed25519 generator in an isolated PTY. Keep the temporary
+# mnemonic in the test network directory only. Discard its QR, never send it to the browser.
+cat > tests/generate.sh <<'SCRIPT'
+set -eu
+source "$root/lib/booking.sh"
+source "$root/lib/delegation.sh"
+bin=$lab/bin
+enroll_mode=ed25519
+enroll_assume_yes=1
+enroll_mnemonic_out=$lab/test-only.words
+select_delegation_address > "$lab/test-only.address"
+SCRIPT
+sed -i '
+  /^goal network start/i algocfg set -d "$ALGORAND_DATA" -p DisableAPIAuth -v true
+  /^goal network start/a touch "$ALGORAND_DATA/algod.token"
+  /^make_request 0 "$delegate" 900 "$scope"$/,$d
+' tests/delegation-registry.sh
+# Reuse the release's native and Réti setup. The SPA provides the booking and level groups.
+sed -n '/^assign_pool() {/,/^reti_grant=/p' tests/unsigned-booking.sh > tests/pool.sh
+cat >> tests/delegation-registry.sh <<'SCRIPT'
+root="$root" lab="$lab" script -qec 'bash "$root/tests/generate.sh"' /dev/null >/dev/null
+grant_delegate=$(cat "$lab/test-only.address")
+source "$root/tests/private-grants.sh"
+delegation=$app
+private_grant "$owner" "$grant_delegate" "$scope" >/dev/null
+source "$root/tests/pool.sh"
+printf '%s\n' "gate=$gate" "registry=$app" "reti=$reti" "owner=$owner" "delegate=$grant_delegate" > "$lab/env"
+TMPDIR="$lab" NUP_ALGOD="http://$endpoint" bun "$NUP_E2E" "$lab/env" < "$lab/test-only.words"
+SCRIPT
+NUP_E2E="$here/booking-e2e.ts" bash tests/delegation-registry.sh
