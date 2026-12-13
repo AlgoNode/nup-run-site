@@ -38,6 +38,11 @@ for env in networks/*.env; do
             [[ -f $out/$name-release/nodely-updater-$UPDATER_VERSION/$doc ]] || fail "$name page links $doc, which $tag lacks"
         done < <(grep -oE "nodely-updater/blob/$tag/[^\"]+" "$site/index.html" | cut -d/ -f4-)
         grep -Fq "<b>install.sh</b>$(sha256sum "$site/install.sh" | cut -d' ' -f1)" "$site/index.html" || fail 'ticker lacks the install.sh digest'
+        # Only the verified bootstrap: no page, script or bundle offers a plain pipe of the dispatcher into a shell.
+        plain='(curl|wget)[^|<]{0,80}/install\.sh[^|<]{0,20}\|[[:space:]]*(sudo[[:space:]]+)?(ba)?sh|(irm|iwr|Invoke-RestMethod|Invoke-WebRequest)[^|<]{0,80}/install\.ps1[^|<]{0,20}\|[[:space:]]*(iex|Invoke-Expression)'
+        if grep -rlE "$plain" "$site" --include='*.html' --include='*.js' --include='*.sh' --include='*.ps1'; then fail "$name offers a plain curl | sudo bash or irm | iex one-liner"; fi
+        grep -Fq "box?name=str:install.sh" "$site/index.html" || fail "$name page lacks the verified Unix bootstrap"
+        grep -Fq "box?name=str:install.ps1" "$site/index.html" || fail "$name page lacks the verified Windows bootstrap"
         if grep -Eq "GovActions|AttestForm|ProposeForm" "app/.build/$name-manifest.json"; then fail "governance forms in app"; fi
         echo "PASS site: $name one-liners carry the gate and run the signed NodeUp $tag installers"
         # The app: its CSP lets it reach this network's endpoints, the worker never touches the installers, the
