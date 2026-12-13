@@ -22,9 +22,22 @@ case $1 in
           echo "Sync Time: ${SYNC:-0.0}s";;
     app) [[ $5 == 1234 && $7 == str:install.* ]] || exit 1
          echo "Name:  $7"
-         echo "Value: str:$PIN";;
+         echo "Value: str:$PIN"
+         # goal starts a kmd for the data directory on demand, as on Windows.
+         if [[ -n ${ALGORAND_DATA:-} ]]; then
+             pidfile=$ALGORAND_DATA/kmd-v0.5/kmd.pid
+             if ! { [[ -s $pidfile ]] && kill -0 "$(cat "$pidfile")" 2>/dev/null; }; then
+                 mkdir -p "${pidfile%/*}"
+                 "$work/kmd" 600 </dev/null >/dev/null 2>&1 &
+                 echo $! > "$pidfile"
+             fi
+         fi;;
+    kmd) [[ $2 == stop ]] || exit 1
+         kill "$(cat "$ALGORAND_DATA/kmd-v0.5/kmd.pid")"; rm "$ALGORAND_DATA/kmd-v0.5/kmd.pid"
+         echo stop >> "$work/kmdstop";;
 esac
 STUB
+cp "$(command -v sleep)" "$work/kmd"
 cat > "$work/sudo" <<'STUB'
 #!/bin/bash
 echo ran >> "$work/ran"
@@ -108,5 +121,17 @@ for ext in sh ps1; do
     [[ ! -s $work/ran ]]
     NUP_REST=1 "${cmd[@]}"
     [[ $(cat "$work/ran") == ran ]]
+    if [[ $ext == ps1 ]]; then
+        # A kmd that the check's goal call starts is stopped before the installer runs; an operator's kmd stays.
+        data=$work/data; pidfile=$data/kmd-v0.5/kmd.pid
+        : > "$work/kmdstop"
+        ALGORAND_DATA=$data "${cmd[@]}"
+        [[ $(cat "$work/kmdstop") == stop && ! -e $pidfile ]] || { echo 'ps1 left the kmd it started running' >&2; exit 1; }
+        mkdir -p "${pidfile%/*}"; "$work/kmd" 600 </dev/null >/dev/null 2>&1 & operator=$!; echo $operator > "$pidfile"
+        : > "$work/kmdstop"
+        ALGORAND_DATA=$data "${cmd[@]}"
+        [[ ! -s $work/kmdstop ]] && kill -0 "$operator" || { echo "ps1 stopped the operator's kmd" >&2; exit 1; }
+        kill "$operator"; rm -f "$pidfile"
+    fi
     echo "PASS $ext local and two-provider checks, freshness, sync, network and digest"
 done

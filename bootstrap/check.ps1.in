@@ -14,10 +14,17 @@ if ($env:NUP_REST -eq '1') {
         $pin=$digest
     }
 } else {
-    $s=& $goal node status
-    if ($LASTEXITCODE -or $s -cnotcontains 'Genesis hash: @GENESIS@' -or !($s -match '^Time since last block: ([0-9]|[1-5][0-9])(\.[0-9]+)?s$') -or !($s -match '^Sync Time: 0(\.0+)?s$')) { throw 'Select a synced @NETWORK@ node with ALGORAND_DATA' }
-    $box=& $goal app box info --app-id @REGISTRY@ -n str:install.ps1
-    if ($LASTEXITCODE) { throw 'Registry read failed' }
+    $kmdPid=if ($env:ALGORAND_DATA) { Join-Path (Join-Path $env:ALGORAND_DATA 'kmd-v0.5') 'kmd.pid' }
+    $kmd={ $k=0; $kmdPid -and [IO.File]::Exists($kmdPid) -and [int]::TryParse([IO.File]::ReadAllText($kmdPid).Trim(),[ref]$k) -and (Get-Process -Id $k -ErrorAction Ignore).ProcessName -eq 'kmd' }
+    $kmdBefore=& $kmd
+    try {
+        $s=& $goal node status
+        if ($LASTEXITCODE -or $s -cnotcontains 'Genesis hash: @GENESIS@' -or !($s -match '^Time since last block: ([0-9]|[1-5][0-9])(\.[0-9]+)?s$') -or !($s -match '^Sync Time: 0(\.0+)?s$')) { throw 'Select a synced @NETWORK@ node with ALGORAND_DATA' }
+        $box=& $goal app box info --app-id @REGISTRY@ -n str:install.ps1
+        if ($LASTEXITCODE) { throw 'Registry read failed' }
+    } finally {
+        if (!$kmdBefore -and (& $kmd)) { $null=& $goal kmd stop 2>&1 }
+    }
     $pin=($box -cmatch '^Value: str:') -creplace '^Value: str:','' -join ''
 }
 if ($pin -cnotmatch '\A[0-9a-f]{64}\z') { throw 'No approved installer' }
