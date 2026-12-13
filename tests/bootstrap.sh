@@ -14,6 +14,8 @@ work=pathlib.Path(os.environ['work'])
 for ext,line in zip(('sh','ps1'),(work/'page').read_text().splitlines(),strict=True):
     (work/('run.'+ext)).write_text(html.unescape(line)+'\n')
 PY
+# Windows PowerShell 5.1 prints "Writing web request" progress for every download unless progress is off.
+grep -Fq "& { \$ErrorActionPreference='Stop'; \$ProgressPreference='SilentlyContinue';" "$work/run.ps1" || { echo 'ps1 command shows download progress' >&2; exit 1; }
 cat > "$work/goal" <<'STUB'
 #!/bin/bash
 case $1 in

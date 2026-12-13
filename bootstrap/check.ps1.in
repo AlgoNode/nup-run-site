@@ -1,4 +1,5 @@
 $ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
 $goal=if ($env:NUP_GOAL) { $env:NUP_GOAL } else { 'goal.exe' }
 if ($env:NUP_REST -eq '1') {
     $pin=$null
