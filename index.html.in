@@ -78,7 +78,10 @@
         <tr><td><code>--telemetry off</code></td><td><code>-Telemetry off</code></td><td>Leave Nodely telemetry off; the local log is the only progress record</td></tr>
         <tr><td><code>--delegate falcon</code></td><td><code>-Delegate falcon</code></td><td>Falcon-1024 delegate instead of an Ed25519 Pera Wallet account</td></tr>
         <tr><td><code>--expiry ROUND</code></td><td><code>-Expiry ROUND</code></td><td>Last round of delegated authority. The default adds 31,536,000 rounds to the current round.</td></tr>
-        <tr><td><code>--token HEX</code></td><td><code>-Token HEX</code></td><td>Ignored; kept for older one-liners</td></tr>
+        <tr><td><code>--custom</code></td><td><code>-Custom</code></td><td>Ask for telemetry, delegate and expiry instead of the automated setup</td></tr>
+        <tr><td><code>--public-name NAME</code></td><td><code>-PublicName NAME</code></td><td>Publish telemetry under @NAME instead of anon</td></tr>
+        <tr><td><code>--uninstall</code></td><td><code>-Uninstall</code></td><td>Remove the scheduled job and archive the installation, keeping the grant data</td></tr>
+        <tr><td><code>--token HEX</code></td><td>Not accepted</td><td>Unix only: ignored, kept for older one-liners</td></tr>
       </tbody>
     </table>
   </details>

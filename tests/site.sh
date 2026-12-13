@@ -43,6 +43,15 @@ for env in networks/*.env; do
         if grep -rlE "$plain" "$site" --include='*.html' --include='*.js' --include='*.sh' --include='*.ps1'; then fail "$name offers a plain curl | sudo bash or irm | iex one-liner"; fi
         grep -Fq "box?name=str:install.sh" "$site/index.html" || fail "$name page lacks the verified Unix bootstrap"
         grep -Fq "box?name=str:install.ps1" "$site/index.html" || fail "$name page lacks the verified Windows bootstrap"
+        # The Options table offers exactly the Windows options the dispatcher forwards, each with its Unix form.
+        accepted=$(grep -oE "notin '[^)]*'\)" "$site/install.ps1" | grep -oE "'[A-Za-z]+'" | tr -d "'" | sort || true)
+        [[ -n $accepted ]] || fail "$name install.ps1 option list not found"
+        listed=$(grep -oE '</td><td><code>-[A-Za-z]+' "$site/index.html" | sed 's/.*<code>-//' | sort || true)
+        [[ $listed == "$accepted" ]] || fail "$name Options table lists [$(echo $listed)] but install.ps1 accepts [$(echo $accepted)]"
+        for opt in $accepted; do
+            unix=$(sed -E 's/([a-z])([A-Z])/\1-\2/g' <<< "$opt" | tr 'A-Z' 'a-z')
+            grep -Fq "<td><code>--$unix" "$site/index.html" || fail "$name Options table lacks --$unix"
+        done
         if grep -Eq "GovActions|AttestForm|ProposeForm" "app/.build/$name-manifest.json"; then fail "governance forms in app"; fi
         echo "PASS site: $name one-liners carry the gate and run the signed NodeUp $tag installers"
         # The app: its CSP lets it reach this network's endpoints, the worker never touches the installers, the
