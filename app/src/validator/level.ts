@@ -1,18 +1,26 @@
 // Validator opt-in and per-digest decline, built locally from the pinned gate and current grants.
-// Same format-2 access list and deposits as NodeUp 0.5.8 lib/booking-request.sh build_level_request.
+// Same format 3 group, access list and deposits as NodeUp 0.5.11 lib/booking-request.sh build_level_request: the
+// calendar markers after the calendar box (or in a resources() call for four or five accounts), prepaid with the permit.
 import algosdk from 'algosdk'
 import { concat, equal, fromHex } from '../chain'
 import { calendarKey } from '../contract'
 import platforms from '../generated/platform-index.json'
-import { call, group, payment } from '../tx'
-import { programCheck, Refusal } from './build'
+import { call } from '../tx'
+import { assemble, programCheck, Refusal, splitMarkers } from './build'
 import { type Chain, live, type Node } from './find'
-import { levelKey, permitDeposit, receiptKey, retiValidatorKey } from './layout'
+import { levelKey, markerKeys, permitDeposit, receiptKey, retiValidatorKey } from './layout'
 
 export const platformOptions = Object.entries(platforms)
 export type LevelChoice = { level: number; platform: number } | { decline: string }
 
-export function levelGroup(chain: Chain, node: Node, choice: LevelChoice, sp: algosdk.SuggestedParams) {
+/** `notes` replaces the random notes in group order (test vectors compare against a CLI file). */
+export function levelGroup(
+  chain: Chain,
+  node: Node,
+  choice: LevelChoice,
+  sp: algosdk.SuggestedParams,
+  notes?: Uint8Array[],
+) {
   programCheck(chain)
   const { gate } = chain
   if (!gate.tiers) throw new Refusal('this gate does not support automatic upgrades')
@@ -49,35 +57,36 @@ export function levelGroup(chain: Chain, node: Node, choice: LevelChoice, sp: al
   const deposit = rent + booking
   const to = algosdk.getApplicationAddress(gate.id).toString()
   const cancel = permit?.kind === 3 && (level === 0 || level < (previous?.level ?? 0) || equal(permit.target, declined))
-  const note = () => crypto.getRandomValues(new Uint8Array(8))
-  const app = call(
-    {
-      method: 'setLevel',
-      args: [
-        reti?.validator ?? 0n,
-        BigInt(reti?.node ?? 0),
-        reti?.slots ?? new Uint8Array(24),
-        reti ? new Uint8Array() : concat(node.members),
-        concat(grants),
-        level,
-        platform,
-        declined,
-      ],
-      sender: delegate,
-      appId: gate.id,
-      accounts: node.accounts,
-      apps: reti ? [gate.delegation, gate.reti] : [gate.delegation],
-      foreignBoxes: [
-        ...grants.map((name) => ({ appId: gate.delegation, name })),
-        ...(reti ? [{ appId: gate.reti, name: retiValidatorKey(reti.validator) }] : []),
-        ...[node.key, receiptKey(node.key), calendarKey, key].map((name) => ({ appId: gate.id, name })),
-      ],
-      fee: 20 * fee,
-      access: true,
-      note: note(),
-    },
-    { ...sp, genesisID: '' },
-  )
-  const txns = deposit ? group([payment(delegate, to, deposit, sp, fee, note()), app]) : [app]
+  const { inline, extra } = splitMarkers(markerKeys(node.kind, node.key, node.members))
+  const app = (note: Uint8Array) =>
+    call(
+      {
+        method: 'setLevel',
+        args: [
+          reti?.validator ?? 0n,
+          BigInt(reti?.node ?? 0),
+          reti?.slots ?? new Uint8Array(24),
+          reti ? new Uint8Array() : concat(node.members),
+          concat(grants),
+          level,
+          platform,
+          declined,
+        ],
+        sender: delegate,
+        appId: gate.id,
+        accounts: node.accounts,
+        apps: reti ? [gate.delegation, gate.reti] : [gate.delegation],
+        foreignBoxes: [
+          ...grants.map((name) => ({ appId: gate.delegation, name })),
+          ...(reti ? [{ appId: gate.reti, name: retiValidatorKey(reti.validator) }] : []),
+          ...[node.key, receiptKey(node.key), calendarKey, ...inline, key].map((name) => ({ appId: gate.id, name })),
+        ],
+        fee: 20 * fee,
+        access: true,
+        note,
+      },
+      { ...sp, genesisID: '' },
+    )
+  const txns = assemble({ sender: delegate, gate: gate.id, extra, deposit, minFee: fee }, app, sp, notes)
   return { txns, delegate, grants, deposit, to, level, platform, platformName, declined, removing, cancel }
 }

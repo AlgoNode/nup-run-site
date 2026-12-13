@@ -106,8 +106,8 @@ test.skipIf(!!process.env.NUP_DEV_RELEASE)(
     expect(node.grants.map((g) => g?.owner)).toEqual([a1, a2])
     const release = chain.releases[0] as NonNullable<(typeof chain.releases)[0]>
     const input = bookingInput(chain, node, { release, expiry: 100, requested: 0n }, 1000)
-    // Release tiers: permit (201 + 32·2) and receipt, 5000 + 400·(2·33 + 186 + 96).
-    expect(input.deposit).toBe(5000 + 400 * (2 * 33 + 186 + 96))
+    // Format 3: permit (201 + 32·2), receipt and one prepaid marker per account, 5000 + 400·(2·33 + 186 + 96) + 2·22,100.
+    expect(input.deposit).toBe(5000 + 400 * (2 * 33 + 186 + 96) + 2 * 22_100)
     const sp = {
       flatFee: true,
       fee: 0n,

@@ -1,9 +1,11 @@
 // Booking and cancellation groups. The booking group is the one `updater.sh booking-request` writes
-// (lib/booking-request.sh): an optional permit deposit from B to the gate, then bookNative or bookReti with a flat fee
-// of 257 minimum fees and the same references, written as one access list in the same order. Like goal, each
-// transaction carries a random 8-byte note and the application call omits the genesis ID. On a release-tiers gate the
-// call also takes the booking mode (0 normal, 1 early, 2 binary-only with acknowledgement), which the gate stores as
-// the permit's kind byte.
+// (lib/booking-request.sh, NodeUp 0.5.11): for a native node of four or five accounts a resources() call carrying its
+// marker boxes, an optional permit deposit from B to the gate, then bookNative or bookReti with a flat fee of 257
+// minimum fees and the same references, written as one access list in the same order. Like goal, each transaction
+// carries a random 8-byte note and the application calls omit the genesis ID. On a release-tiers gate the call also
+// takes the booking mode (0 normal, 1 early, 2 binary-only with acknowledgement), which the gate stores as the
+// permit's kind byte. Format 3 adds the calendar markers (m ‖ account, m ‖ Réti key) after the calendar box and
+// prepays them with the permit deposit.
 // Loaded lazily with the actions: this module pulls in algosdk through tx.ts.
 import algosdk from 'algosdk'
 import { concat, equal } from '../chain'
@@ -11,7 +13,15 @@ import { BINARY_ONLY, calendarBytes, calendarKey, earlyKey, releaseKey } from '.
 import { call, group, payment } from '../tx'
 import type { Chain, Node, Release } from './find'
 import { live } from './find'
-import { bookingFeeFactor, permitDeposit, receiptKey, retiValidatorKey, smallMarker } from './layout'
+import {
+  bookingFeeFactor,
+  inlineMarkers,
+  markerKeys,
+  permitDeposit,
+  receiptKey,
+  retiValidatorKey,
+  smallMarker,
+} from './layout'
 
 export interface BookingInput {
   kind: 'native' | 'reti'
@@ -37,6 +47,8 @@ export interface BookingInput {
   minFee: number
   /** Release tiers: the booking mode; null on a gate before release tiers (no mode argument). */
   mode: BookingMode | null
+  /** Format 3 marker boxes, members sorted (empty before release tiers). */
+  markers: Uint8Array[]
 }
 
 /** 0 normal, 1 early (no majority approval, open by automated vouches), 2 binary-only with acknowledgement. */
@@ -44,14 +56,53 @@ export type BookingMode = 0 | 1 | 2
 
 const randomNote = (): Uint8Array => crypto.getRandomValues(new Uint8Array(8))
 
-/** `notes` replaces the random notes (test vectors compare against a CLI file). */
+/** Markers in the call itself (Réti, or up to three native accounts) and those a resources() call carries. */
+export function splitMarkers(markers: Uint8Array[]): { inline: Uint8Array[]; extra: Uint8Array[] } {
+  return markers.length <= inlineMarkers ? { inline: markers, extra: [] } : { inline: [], extra: markers }
+}
+
+/**
+ * lib/booking-request.sh write_unsigned_group: [resources() with the extra markers +] [deposit payment +] the call,
+ * grouped when there is more than one. `notes` are the transactions' notes in group order (random by default).
+ */
+export function assemble(
+  p: { sender: string; gate: number; extra: Uint8Array[]; deposit: number; minFee: number },
+  app: (note: Uint8Array) => algosdk.Transaction,
+  sp: algosdk.SuggestedParams,
+  notes?: Uint8Array[],
+): algosdk.Transaction[] {
+  const n = [...(notes ?? [])]
+  const next = () => n.shift() ?? randomNote()
+  const txns: algosdk.Transaction[] = []
+  if (p.extra.length)
+    txns.push(
+      call(
+        {
+          method: 'resources',
+          args: [],
+          sender: p.sender,
+          boxes: p.extra,
+          fee: p.minFee,
+          note: next(),
+          access: true,
+          appId: p.gate,
+        },
+        { ...sp, genesisID: '' },
+      ),
+    )
+  if (p.deposit)
+    txns.push(payment(p.sender, algosdk.getApplicationAddress(p.gate).toString(), p.deposit, sp, p.minFee, next()))
+  txns.push(app(next()))
+  return group(txns)
+}
+
+/** `notes` replaces the random notes in group order (test vectors compare against a CLI file). */
 export function bookingGroup(
   i: BookingInput,
   sp: algosdk.SuggestedParams,
   notes?: Uint8Array[],
 ): algosdk.Transaction[] {
-  const gateAddress = algosdk.getApplicationAddress(i.gate).toString()
-  const n = notes ?? [randomNote(), randomNote()]
+  const { inline, extra } = splitMarkers(i.markers)
   const release = [i.target, i.approvalId, i.consent, BigInt(i.expiry)]
   const mode = i.mode === null ? [] : [i.mode]
   // The CLI's order: before release tiers the release box first; with them the permit, receipt, calendar, the early
@@ -59,50 +110,57 @@ export function bookingGroup(
   const names =
     i.mode === null
       ? [releaseKey(i.target), i.key, receiptKey(i.key), calendarKey]
-      : [i.key, receiptKey(i.key), calendarKey, ...(i.mode === 1 ? [earlyKey(i.target)] : []), releaseKey(i.target)]
+      : [
+          i.key,
+          receiptKey(i.key),
+          calendarKey,
+          ...inline,
+          ...(i.mode === 1 ? [earlyKey(i.target)] : []),
+          releaseKey(i.target),
+        ]
   const own = names.map((name) => ({ appId: i.gate, name }))
   const grantBoxes = i.grants.map((name) => ({ appId: i.delegation, name }))
-  const app = i.reti_
-    ? call(
-        {
-          method: 'bookReti',
-          args: [
-            ...release,
-            i.reti_.validator,
-            BigInt(i.reti_.node),
-            i.reti_.slots,
-            i.grants[0] as Uint8Array,
-            i.requested,
-            ...mode,
-          ],
-          sender: i.delegate,
-          accounts: i.accounts,
-          apps: [i.delegation, i.reti],
-          foreignBoxes: [...grantBoxes, { appId: i.reti, name: retiValidatorKey(i.reti_.validator) }, ...own],
-          fee: bookingFeeFactor * i.minFee,
-          note: n[1],
-          access: true,
-          appId: i.gate,
-        },
-        { ...sp, genesisID: '' },
-      )
-    : call(
-        {
-          method: 'bookNative',
-          args: [...release, concat(i.members), concat(i.grants), i.requested, ...mode],
-          sender: i.delegate,
-          accounts: i.accounts,
-          apps: [i.delegation],
-          foreignBoxes: [...grantBoxes, ...own],
-          fee: bookingFeeFactor * i.minFee,
-          note: n[1],
-          access: true,
-          appId: i.gate,
-        },
-        { ...sp, genesisID: '' },
-      )
-  if (!i.deposit) return [app]
-  return group([payment(i.delegate, gateAddress, i.deposit, sp, i.minFee, n[0]), app])
+  const app = (note: Uint8Array) =>
+    i.reti_
+      ? call(
+          {
+            method: 'bookReti',
+            args: [
+              ...release,
+              i.reti_.validator,
+              BigInt(i.reti_.node),
+              i.reti_.slots,
+              i.grants[0] as Uint8Array,
+              i.requested,
+              ...mode,
+            ],
+            sender: i.delegate,
+            accounts: i.accounts,
+            apps: [i.delegation, i.reti],
+            foreignBoxes: [...grantBoxes, { appId: i.reti, name: retiValidatorKey(i.reti_.validator) }, ...own],
+            fee: bookingFeeFactor * i.minFee,
+            note,
+            access: true,
+            appId: i.gate,
+          },
+          { ...sp, genesisID: '' },
+        )
+      : call(
+          {
+            method: 'bookNative',
+            args: [...release, concat(i.members), concat(i.grants), i.requested, ...mode],
+            sender: i.delegate,
+            accounts: i.accounts,
+            apps: [i.delegation],
+            foreignBoxes: [...grantBoxes, ...own],
+            fee: bookingFeeFactor * i.minFee,
+            note,
+            access: true,
+            appId: i.gate,
+          },
+          { ...sp, genesisID: '' },
+        )
+  return assemble({ sender: i.delegate, gate: i.gate, extra, deposit: i.deposit, minFee: i.minFee }, app, sp, notes)
 }
 
 export class Refusal extends Error {}
@@ -177,6 +235,7 @@ export function bookingInput(chain: Chain, node: Node, c: BookingChoice, minFee:
     deposit: reuse ? 0 : permitDeposit(node.kind, node.members.length, gate.tiers),
     minFee,
     mode,
+    markers: gate.tiers ? markerKeys(node.kind, node.key, node.members) : [],
   }
 }
 
@@ -205,16 +264,19 @@ export interface CancelInput {
   reti_?: { validator: bigint; node: number; slots: Uint8Array; owner: boolean }
   /** Bytes of every box the call reads besides the calendar: permit, receipt, grants, Réti record (I/O quota). */
   boxBytes: number
+  /** Format 3: the markers an unstarted booking's cancel rewrites (updater.algo.ts cancelBooking, markStarts). */
+  markers: Uint8Array[]
   minFee: number
 }
 
 /**
  * cancel(members, grants) or cancelReti(validator, node, slots, grant), with the permit, receipt and calendar boxes,
- * the registry resources the call reads, and empty box references to cover the 3,200-byte calendar's I/O quota.
+ * the format 3 markers (m ‖ account or m ‖ Réti key, 16 bytes each), the registry resources the call reads, and empty
+ * box references to cover the 3,200-byte calendar's I/O quota. A five-account cancel by B lists 14 references.
  * Fee: one minimum fee plus one for each inner call the gate makes (registry grant lookups, Réti getters).
  */
 export function cancelGroup(i: CancelInput, sp: algosdk.SuggestedParams): algosdk.Transaction[] {
-  const own = [i.key, receiptKey(i.key), calendarKey]
+  const own = [i.key, receiptKey(i.key), calendarKey, ...i.markers]
   const foreign = i.grants.map((name) => ({ appId: i.delegation, name }))
   let inner = i.grants.length
   const apps = i.grants.length ? [i.delegation] : []
@@ -225,7 +287,7 @@ export function cancelGroup(i: CancelInput, sp: algosdk.SuggestedParams): algosd
     if (i.reti_.owner) foreign.splice(0, i.grants.length)
     if (i.reti_.owner) apps.splice(0, apps.length, i.reti)
   }
-  const bytes = calendarBytes + i.boxBytes
+  const bytes = calendarBytes + i.boxBytes + 16 * i.markers.length
   const refs = own.length + foreign.length
   const pad = Math.max(0, Math.ceil(bytes / 1024) - refs)
   const args = i.reti_
@@ -269,6 +331,7 @@ export function cancelInput(chain: Chain, node: Node, sender: string, minFee: nu
     // permit, receipt, and (when passed) grant records and the Réti validator record
     boxBytes: permitBytes + 16 + 105 * permit.grants.length + (node.reti?.recordBytes ?? 0),
     minFee,
+    markers: gate.tiers ? markerKeys(node.kind, node.key, node.members) : [],
   }
   if (node.reti) {
     const owner = sender === node.reti.owner

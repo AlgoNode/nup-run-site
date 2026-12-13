@@ -200,16 +200,31 @@ export const decodeReceipt = (v: Uint8Array): Receipt | null =>
 
 /**
  * Storage deposit of a first booking (updater.algo.ts permitRent): the permit and its receipt b ‖ key, 5,000 + 400 ×
- * (2 × key + 186 + tail) microAlgos, paid while the receipt is absent. Native: key 33, tail delegate + 32 × members
- * (131,400 for one member). Réti: key 17, tail 120 (141,000). Programs before release tiers charged the permit alone,
- * while the permit was absent: 2,500 + 400 × (key + value), value 200 + 32 × members or 288.
+ * (2 × key + 186 + tail) microAlgos, plus the prepaid markers (markerRent), paid while the receipt is absent. Native:
+ * key 33, tail delegate + 32 × members (153,500 for one member). Réti: key 17, tail 120 (157,100). Programs before
+ * release tiers charged the permit alone, while the permit was absent: 2,500 + 400 × (key + value), value 200 + 32 ×
+ * members or 288.
  */
 export function permitDeposit(kind: 'native' | 'reti', members: number, tiers = true): number {
   const key = kind === 'reti' ? 17 : 33
   if (!tiers) return kind === 'reti' ? 2500 + 400 * (17 + 288) : 2500 + 400 * (33 + 200 + 32 * members)
   const tail = kind === 'reti' ? 120 : 32 + 32 * members
-  return 5000 + 400 * (2 * key + 186 + tail)
+  return 5000 + 400 * (2 * key + 186 + tail) + markerRent(kind, members)
 }
+
+/** Format 3 prepays one marker per native account (22,100) or one per Réti node (16,100) with the first booking. */
+export const markerRent = (kind: 'native' | 'reti', members: number): number =>
+  kind === 'reti' ? 16_100 : 22_100 * members
+
+/** A format 3 calendar marker: m ‖ account for each native member, m ‖ permit key for a Réti node. */
+export const markerKey = (name: Uint8Array): Uint8Array => concat([utf8('m'), name])
+
+/** The marker boxes a booking, level or cancel of this node touches, in the CLI's order (members sorted). */
+export const markerKeys = (kind: 'native' | 'reti', key: Uint8Array, members: Uint8Array[]): Uint8Array[] =>
+  kind === 'reti' ? [markerKey(key)] : members.map(markerKey)
+
+/** Up to three native markers ride in the call's own access list; four or five need a resources() transaction. */
+export const inlineMarkers = 3
 
 /** The CLI's flat application-call fee: 257 minimum fees (inner registry calls and opcode budget top-ups). */
 export const bookingFeeFactor = 257
