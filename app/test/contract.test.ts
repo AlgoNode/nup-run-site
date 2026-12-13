@@ -1,6 +1,6 @@
 // What an ordinary visitor asked for: the current governance status and who governs, decoded from the live testnet
-// gate's state (snapshot taken 2026-12-11 from testnet-api.4160.nodely.dev/v2/applications/781362887, the NodeUp 0.5.8
-// gate with release tiers).
+// gate's state (snapshot taken 2026-12-13 from testnet-api.4160.nodely.dev/v2/applications/781362887 after its upgrade
+// to the NodeUp 0.5.11 format 3 program, txid INTCT2QGNP35P4H6KJ5SXJYRH776G43ADLJ722YAGUF5GRTDP62A, B121).
 import { expect, test } from 'bun:test'
 import { address, b64 } from '../src/chain'
 import { decodeGlobal, detectProgram, guardian, num } from '../src/contract'
@@ -16,13 +16,17 @@ test('who governs: the three admin seats and the guardian', () => {
     'BHTMW3EABAXY54YOAV7U26WRCXS6HIQBYXMRG2X5ACAM5Q4HS7SAKSVMEE',
   ])
   expect(guardian(s)).toBe('COOP4HTKFJZCEZBDXCTCQBVIGOQXLBPNMBASVT3MYUCSDRZVYRVHFR6P2E')
-  expect(s.ballots).toEqual([null, null, null])
+  // Seats 0 and 1 keep their ballot for the decided approveUpgrade (the gate clears a ballot only when its seat votes
+  // again): the same ballot hash twice, seat 2 never voted.
+  const ballot = s.ballots[0] as Uint8Array
+  expect(ballot).toHaveLength(32)
+  expect(s.ballots).toEqual([ballot, ballot, null])
 })
 
 test('current status: open gate, sequence and policy', () => {
   const s = decodeGlobal(params)
   expect(num(s, 'cycle')).toBe(0n)
-  expect(num(s, 'sequence')).toBe(1n)
+  expect(num(s, 'sequence')).toBe(7n)
   expect(num(s, 'ordinaryLimit')).toBe(15n)
   expect(num(s, 'priorityLimit')).toBe(20n)
   expect(num(s, 'smallThreshold')).toBe(10_000n)
@@ -31,19 +35,19 @@ test('current status: open gate, sequence and policy', () => {
 
 test('release tiers: format, upgrade wait, epoch, early threshold, attester generation, no pending upgrade', () => {
   const s = decodeGlobal(params)
-  expect(num(s, 'format')).toBe(2n)
+  expect(num(s, 'format')).toBe(3n)
   expect(num(s, 'wait')).toBe(900n)
   expect(num(s, 'epoch')).toBe(0n)
   expect(num(s, 'renounced')).toBe(0n)
   expect(num(s, 'early')).toBe(1n)
-  expect(num(s, 'attesters')).toBe(0n)
+  expect(num(s, 'attesters')).toBe(1n)
   expect(s.upgrades).toEqual([null, null, null])
 })
 
 test('the gate runs the program NodeUp pins', async () => {
   expect(await detectProgram(params)).toEqual({
     kind: 'current',
-    hash: 'c3d069c937bd0ad8794caf8c87740d4be77c39bdd2aff31739721ae4ff745655',
+    hash: 'ad3ccee0a5a68d99423814bce88fd0f989498988d8fa2c3823dcd71ec682464a',
   })
 })
 
