@@ -59,7 +59,7 @@ abs_out=$(realpath "$out")
 fill() {
     sed -e "s|@SHA_ARCHIVE@|$SHA_ARCHIVE|g" -e "s|@SITE@|$SITE|g" -e "s|@NETWORK@|$NETWORK|g" -e "s|@NETWORK_LABEL@|$NETWORK_LABEL|g" \
         -e "s|@APP_ID@|$APP_ID|g" -e "s|@CREATOR@|$CREATOR|g" -e "s|@MIRROR@|$MIRROR|g" -e "s|@VERSION@|$version|g" \
-        -e "s|@SHA_MACOS@|$SHA_MACOS|g" -e "s|@SHA_LINUX@|$SHA_LINUX|g" -e "s|@SHA_WINDOWS@|$SHA_WINDOWS|g" "$1"
+        -e "s|@ALGOD@|$ALGOD|g" -e "s|@REGISTRY@|${INSTALLER_APP_ID:-}|g" -e "s|@SHA_MACOS@|$SHA_MACOS|g" -e "s|@SHA_LINUX@|$SHA_LINUX|g" -e "s|@SHA_WINDOWS@|$SHA_WINDOWS|g" "$1"
 }
 for f in install-macos.sh install-linux.sh install-windows.ps1; do cp "$src/$f" "$out/$f"; done
 SHA_MACOS=$(sha256sum "$out/install-macos.sh" | cut -d' ' -f1)

@@ -34,7 +34,7 @@
 
 <div id="app" hidden></div>
 <noscript><p class="needs">Governance and Validator need JavaScript. The installers below work without it.</p></noscript>
-<main id="install">
+<main id="install" data-algod="@ALGOD@" data-registry="@REGISTRY@" data-site="@SITE@">
   <p class="lede">Validator-authorized upgrades for Algorand nodes. Your node installs a new <code>algod</code> only after an admin majority approves that exact build on-chain and your validator books a window for it.</p>
   <p class="network" data-network="@NETWORK@"><span class="live" aria-hidden="true"></span>@NETWORK_LABEL@ · gate app <code>@APP_ID@</code></p>
 
@@ -51,6 +51,7 @@
     <p class="trust">Verified install <span>checks the installer against the on-chain registry</span></p>
     <div class="term verified"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
       <div class="term-line"><pre><code>@CHECK_SH@</code></pre><button class="copy" type="button" aria-label="Copy command">Copy</button></div></div>
+    <p class="approved" data-file="install.sh" hidden>Approved <code>install.sh</code> on chain (registry <code>@REGISTRY@</code>): <span class="state">reading…</span><br><code class="hash"></code></p>
     <p class="fine">DEB package, FUNC or a standalone node (WSL: <a href="https://github.com/AlgoNode/nodely-updater/blob/v@VERSION@/docs/install/wsl.md">its own guide</a>). Installs a five-minute systemd timer.</p>
   </div>
   <div role="tabpanel" id="p-macos" aria-labelledby="t-macos" hidden>
@@ -60,6 +61,7 @@
     <p class="trust">Verified install <span>checks the installer against the on-chain registry</span></p>
     <div class="term verified"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
       <div class="term-line"><pre><code>@CHECK_SH@</code></pre><button class="copy" type="button" aria-label="Copy command">Copy</button></div></div>
+    <p class="approved" data-file="install.sh" hidden>Approved <code>install.sh</code> on chain (registry <code>@REGISTRY@</code>): <span class="state">reading…</span><br><code class="hash"></code></p>
     <p class="fine">Homebrew or FUNC node, Intel or Apple Silicon. Installs a five-minute LaunchDaemon.</p>
   </div>
   <div role="tabpanel" id="p-windows" aria-labelledby="t-windows" hidden>
@@ -69,6 +71,7 @@
     <p class="trust">Verified install <span>checks the installer against the on-chain registry</span></p>
     <div class="term verified"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
       <div class="term-line"><pre><code>@CHECK_PS1@</code></pre><button class="copy" type="button" aria-label="Copy command">Copy</button></div></div>
+    <p class="approved" data-file="install.ps1" hidden>Approved <code>install.ps1</code> on chain (registry <code>@REGISTRY@</code>): <span class="state">reading…</span><br><code class="hash"></code></p>
     <p class="fine">Elevated Windows PowerShell 5.1 or newer, native FUNC node. Registers a five-minute task as SYSTEM.</p>
   </div>
 

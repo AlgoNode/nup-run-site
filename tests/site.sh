@@ -92,6 +92,27 @@ PY
         grep -Fq "$NETWORK_LABEL" "$site/nup-local.html" || fail "$name local copy does not name the network"
         (cd app && bun scripts/budget.ts ".build/$name-manifest.json" "$site") || fail "$name bundle budget"
         echo "PASS site: $name app shell, worker exclusions, local copy and CSP"
+        # Each tab shows the installer digest the registry approves, read in the browser from the public node.
+        if [[ -n ${INSTALLER_APP_ID:-} ]]; then
+            grep -Fq "data-algod=\"$ALGOD\" data-registry=\"$INSTALLER_APP_ID\"" "$site/index.html" || fail "$name page lacks the registry source"
+            grep -Eq "Content-Security-Policy: .*connect-src[^;]* $ALGOD( |;)" "$site/_headers" || fail "$name CSP blocks $ALGOD"
+            chrome=$(command -v google-chrome || command -v chromium || command -v chromium-browser || true)
+            if [[ -n $chrome ]]; then
+                port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+                python3 -m http.server "$port" --bind 127.0.0.1 --directory "$site" >/dev/null 2>&1 & srv=$!
+                sleep 1
+                dom=$(timeout 90 "$chrome" --headless=new --disable-gpu --no-sandbox --virtual-time-budget=15000 --dump-dom "http://127.0.0.1:$port/" 2>/dev/null || true)
+                kill "$srv"
+                for file in install.sh install.ps1; do
+                    want=$(curl -qfsS "$ALGOD/v2/applications/$INSTALLER_APP_ID/box?name=str:$file" | python3 -c 'import base64,json,sys; print(base64.b64decode(json.load(sys.stdin)["value"]).decode())')
+                    got=$(grep -oE "data-file=\"$file\"[^>]*>.*</p>" <<< "$dom" | grep -oE '<code class="hash">[0-9a-f]{64}</code>' | grep -oE '[0-9a-f]{64}' | sort -u)
+                    [[ $got == "$want" ]] || fail "$name page shows [$got] for $file, registry approves $want"
+                done
+                echo "PASS site: $name page shows the registry-approved installer digests read from $ALGOD"
+            else
+                echo "SKIP site: no Chrome for the live digest check"
+            fi
+        fi
     )
 done
 
