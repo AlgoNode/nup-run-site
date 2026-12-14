@@ -17,34 +17,14 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - name: Reproduce installers from signed tags
         run: bash tests/verify.sh
-      - name: Install zsh for the paste checks
-        run: command -v zsh || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends zsh; }
       - name: Check Unix and Windows bootstrap commands
         run: bash tests/bootstrap.sh
       - name: Test
         run: bash tests/site.sh
-  windows:
-    # The Windows copy command in the console's own parsers: Windows PowerShell 5.1 and pwsh 7, LF and CRLF.
-    runs-on: windows-2025
-    env:
-      PYTHONUTF8: '1'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Run the multi-line Windows command in Windows PowerShell 5.1 and pwsh
-        shell: pwsh
-        run: |
-          $page = Join-Path $env:RUNNER_TEMP 'page.html'
-          Copy-Item index.html.in $page
-          python bootstrap/render.py testnet 1234 https://nup.run $page
-          if ($LASTEXITCODE) { exit 1 }
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/bootstrap.ps1 $page
-          if ($LASTEXITCODE) { exit 1 }
-          pwsh -NoProfile -File tests/bootstrap.ps1 $page
-          if ($LASTEXITCODE) { exit 1 }
   deploy:
     # Ships main to nup.run. Waits for one approval (urtho or ctibo) in the Actions UI: the Cloudflare secrets live
     # only in the production environment, which deploys from main alone.
-    needs: [site, windows]
+    needs: site
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     environment: production

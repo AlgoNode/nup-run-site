@@ -2,6 +2,7 @@
 import html
 from pathlib import Path
 import re
+import shlex
 import sys
 
 genesis = {
@@ -11,30 +12,11 @@ genesis = {
 
 
 def command(ext, check):
-    """One command that runs the check, laid out one statement per line with line continuations.
-
-    Unix: bash -c '<script>' nodeup, where each line inside the quotes ends in ' \\' (bash joins them). Windows:
-    & { <script> }, where each line ends in ' `'. Only the last line can take installer options. No line may end in
-    whitespace (it breaks a continuation) or hold a tab (a pasted tab completes).
-    """
-    cont = ' \\' if ext == 'sh' else ' `'
-    opens = ('then', 'do', 'else') if ext == 'sh' else ('{',)
-    lines = []
-    for line in check.splitlines():
-        depth = (len(line) - len(line.lstrip(' '))) // 4
-        line = line.strip()
-        lines.append('  ' * (depth + 1) + (line if line.endswith(opens) else line + ';'))
-    lines[-1] = lines[-1].removesuffix(';')
     if ext == 'sh':
-        # One single-quoted argument over all lines, '\'' writing a quote; the closing quote and $0 end it.
-        body = '\n'.join([cont] + [line + cont for line in lines] + [''])
-        text = "bash -c '" + body.replace("'", "'\\''") + "' nodeup"
-    else:
-        text = '\n'.join(['& {' + cont] + [line + cont for line in lines] + ['}'])
-    for line in text.splitlines():
-        if line != line.rstrip() or '\t' in line or '\r' in line:
-            raise SystemExit('one-liner line ends in whitespace or holds a tab: ' + line)
-    return text
+        lines = [line.strip() for line in check.splitlines()]
+        body = ' '.join(line if line.endswith(('then', 'do', 'else')) else line + ';' for line in lines)
+        return 'bash -c ' + shlex.quote(body) + ' nodeup'
+    return '& { ' + ' '.join(line.strip() if line.endswith('{') else line.strip() + ';' for line in check.splitlines()) + ' }'
 
 
 def main():

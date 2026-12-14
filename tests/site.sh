@@ -38,9 +38,32 @@ for env in networks/*.env; do
             [[ -f $out/$name-release/nodely-updater-$UPDATER_VERSION/$doc ]] || fail "$name page links $doc, which $tag lacks"
         done < <(grep -oE "nodely-updater/blob/$tag/[^\"]+" "$site/index.html" | cut -d/ -f4-)
         grep -Fq "<b>install.sh</b>$(sha256sum "$site/install.sh" | cut -d' ' -f1)" "$site/index.html" || fail 'ticker lacks the install.sh digest'
-        # Only the verified bootstrap: no page, script or bundle offers a plain pipe of the dispatcher into a shell.
-        plain='(curl|wget)[^|<]{0,80}/install\.sh[^|<]{0,20}\|[[:space:]]*(sudo[[:space:]]+)?(ba)?sh|(irm|iwr|Invoke-RestMethod|Invoke-WebRequest)[^|<]{0,80}/install\.ps1[^|<]{0,20}\|[[:space:]]*(iex|Invoke-Expression)'
-        if grep -rlE "$plain" "$site" --include='*.html' --include='*.js' --include='*.sh' --include='*.ps1'; then fail "$name offers a plain curl | sudo bash or irm | iex one-liner"; fi
+        # The plain pipe of the dispatcher into a shell appears only as the quick card of each tab: three quick
+        # cards (Linux, macOS, Windows) each hold exactly that pipe, three verified cards hold the registry check,
+        # and no other page, script or bundle offers a plain pipe (tags stripped, so <span> markup can't hide one).
+        python3 - "$site" <<'PY' || fail "$name install cards"
+import html, pathlib, re, sys
+site = pathlib.Path(sys.argv[1])
+plain = re.compile(r"(curl|wget)[^|\n]{0,80}/install\.sh[^|\n]{0,20}\|\s*(sudo\s+)?(ba)?sh"
+                   r"|(irm|iwr|Invoke-RestMethod|Invoke-WebRequest)[^|\n]{0,80}/install\.ps1[^|\n]{0,20}\|\s*(iex|Invoke-Expression)")
+text = lambda s: html.unescape(re.sub(r"<[^>]+>", "", s))
+bad = []
+for name in ("index.html", "nup-local.html"):
+  page = (site / name).read_text()
+  cards = re.findall(r'<div class="term (quick|verified)">.*?<code>(.*?)</code>', page, re.S)
+  quick = [text(c) for k, c in cards if k == "quick"]
+  verified = [text(c) for k, c in cards if k == "verified"]
+  want = ["curl -fsSL https://nup.run/install.sh | sudo bash"] * 2 + ["irm https://nup.run/install.ps1 | iex"]
+  if quick != want: bad.append(f"{name}: quick cards {quick!r}")
+  if len(verified) != 3 or any(plain.search(v) or "box?name=str:install." not in v for v in verified):
+      bad.append(f"{name}: {len(verified)} verified cards, or one without the registry check")
+  rest = re.sub(r'<div class="term quick">.*?</code>', "", page, flags=re.S)
+  if plain.search(text(rest)): bad.append(f"{name} has a plain pipe outside the quick cards")
+for f in site.rglob("*"):
+    if f.suffix in (".html", ".js", ".sh", ".ps1") and f.name not in ("index.html", "nup-local.html") and plain.search(text(f.read_text(errors="replace"))):
+        bad.append(f"{f.relative_to(site)} offers a plain pipe")
+print("\n".join(bad), file=sys.stderr); sys.exit(1 if bad else 0)
+PY
         grep -Fq "box?name=str:install.sh" "$site/index.html" || fail "$name page lacks the verified Unix bootstrap"
         grep -Fq "box?name=str:install.ps1" "$site/index.html" || fail "$name page lacks the verified Windows bootstrap"
         # The Options table offers exactly the Windows options the dispatcher forwards, each with its Unix form.
@@ -67,19 +90,6 @@ for env in networks/*.env; do
         grep -Eq "script-src[^;]*unsafe-(inline|eval)" <<< "$local_csp" && fail "$name local copy allows inline or eval scripts"
         grep -Eq '<(script|link)[^>]+(src|href)="(/|https?:)[^"]*\.(js|css)"' "$site/nup-local.html" && fail "$name local copy loads an external script or style"
         grep -Fq "$NETWORK_LABEL" "$site/nup-local.html" || fail "$name local copy does not name the network"
-        # Both pages show the copy commands as render.py lays them out: several lines, each but the last continued.
-        python3 - "$site/index.html" "$site/nup-local.html" <<'PY' || fail "$name copy commands lost their layout"
-import html, re, sys
-pages = [[html.unescape(b) for b in re.findall(r'<pre><code>(.*?)</code></pre>', open(f, encoding='utf-8').read(), re.S)] for f in sys.argv[1:]]
-assert pages[0] == pages[1] and len(pages[0]) == 3, 'the local copy shows other commands'
-for text in pages[0]:
-    if text.startswith('Installation pending multisig approval'):
-        continue
-    lines = text.split('\n')
-    cont = ' `' if text.startswith('& {') else ' \\'
-    assert len(lines) >= 10 and all(line.endswith(cont) for line in lines[:-1]), text[:40]
-    assert not re.search(r'[ \t\r]\n|[ \t\r]$|\t', text), 'whitespace before a line break'
-PY
         (cd app && bun scripts/budget.ts ".build/$name-manifest.json" "$site") || fail "$name bundle budget"
         echo "PASS site: $name app shell, worker exclusions, local copy and CSP"
     )

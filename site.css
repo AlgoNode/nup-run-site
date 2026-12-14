@@ -53,12 +53,10 @@ main { flex: 1; width: 100%; max-width: 40rem; margin: 0 auto; padding: 3rem 1.2
 .tabs button[aria-selected="true"] { color: var(--nu-fg); font-weight: 600; border-bottom-color: var(--nu-accent); }
 [role="tabpanel"] { padding-top: 1.25rem; }
 
-/* The install commands are long multi-line shell text: the block breaks out of main's 40rem column to the page width. */
-.term { width: min(96vw, 96rem); margin-left: calc(50% - min(48vw, 48rem)); background: var(--nu-card); border: 1px solid var(--nu-border); border-radius: 14px; box-shadow: var(--nu-shadow); overflow: hidden; }
+.term { background: var(--nu-card); border: 1px solid var(--nu-border); border-radius: 14px; box-shadow: var(--nu-shadow); overflow: hidden; }
 .term-bar { display: flex; gap: .4rem; padding: .6rem .85rem; background: var(--nu-panel); border-bottom: 1px solid var(--nu-hair); }
 .term-bar i { width: .6rem; height: .6rem; border-radius: 50%; background: var(--nu-border); }
-.term-line { display: flex; align-items: flex-start; }
-.term-line .copy { margin-top: .75rem; }
+.term-line { display: flex; align-items: center; }
 .term pre { flex: 1; margin: 0; padding: 1rem 1.1rem; overflow-x: auto; color: var(--nu-fg); }
 .term .k { color: var(--nu-accent); }
 .copy { font: inherit; font-size: var(--text-label); font-weight: 500; color: var(--nu-fg); background: var(--nu-elevated); border: 1px solid var(--nu-border); border-radius: 6px; margin-right: .75rem; padding: .35rem .7rem; cursor: pointer; }
@@ -223,3 +221,7 @@ fieldset.field label { display: inline-flex; gap: .35rem; align-items: center; }
 @media (max-width: 30rem) { .txflow .summary > div { grid-template-columns: 1fr; gap: 0; } }
 .form-row > * { min-width: 0; }
 .form-row select { width: 100%; text-overflow: ellipsis; }
+/* Two install cards per tab: the quick plain pipe and the registry-verified command. */
+.trust { margin: 1.25rem 0 .5rem; font-size: var(--text-label); font-weight: 600; color: var(--nu-fg); }
+.trust span { margin-left: .4rem; font-weight: 400; color: var(--nu-muted); }
+[role="tabpanel"] > .trust:first-child { margin-top: 0; }

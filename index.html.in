@@ -45,22 +45,34 @@
   </div>
 
   <div role="tabpanel" id="p-linux" aria-labelledby="t-linux">
-    <div class="term"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+    <p class="trust">Quick install <span>no chain of trust</span></p>
+    <div class="term quick"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div class="term-line"><pre><code><span class="k">curl</span> -fsSL https://nup.run/install.sh | <span class="k">sudo bash</span></code></pre><button class="copy" type="button" aria-label="Copy command">Copy</button></div></div>
+    <p class="trust">Verified install <span>checks the installer against the on-chain registry</span></p>
+    <div class="term verified"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
       <div class="term-line"><pre><code>@CHECK_SH@</code></pre><button class="copy" type="button" aria-label="Copy command">Copy</button></div></div>
     <p class="fine">DEB package, FUNC or a standalone node (WSL: <a href="https://github.com/AlgoNode/nodely-updater/blob/v@VERSION@/docs/install/wsl.md">its own guide</a>). Installs a five-minute systemd timer.</p>
   </div>
   <div role="tabpanel" id="p-macos" aria-labelledby="t-macos" hidden>
-    <div class="term"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+    <p class="trust">Quick install <span>no chain of trust</span></p>
+    <div class="term quick"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div class="term-line"><pre><code><span class="k">curl</span> -fsSL https://nup.run/install.sh | <span class="k">sudo bash</span></code></pre><button class="copy" type="button" aria-label="Copy command">Copy</button></div></div>
+    <p class="trust">Verified install <span>checks the installer against the on-chain registry</span></p>
+    <div class="term verified"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
       <div class="term-line"><pre><code>@CHECK_SH@</code></pre><button class="copy" type="button" aria-label="Copy command">Copy</button></div></div>
     <p class="fine">Homebrew or FUNC node, Intel or Apple Silicon. Installs a five-minute LaunchDaemon.</p>
   </div>
   <div role="tabpanel" id="p-windows" aria-labelledby="t-windows" hidden>
-    <div class="term"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+    <p class="trust">Quick install <span>no chain of trust</span></p>
+    <div class="term quick"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div class="term-line"><pre><code><span class="k">irm</span> https://nup.run/install.ps1 | <span class="k">iex</span></code></pre><button class="copy" type="button" aria-label="Copy command">Copy</button></div></div>
+    <p class="trust">Verified install <span>checks the installer against the on-chain registry</span></p>
+    <div class="term verified"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
       <div class="term-line"><pre><code>@CHECK_PS1@</code></pre><button class="copy" type="button" aria-label="Copy command">Copy</button></div></div>
     <p class="fine">Elevated Windows PowerShell 5.1 or newer, native FUNC node. Registers a five-minute task as SYSTEM.</p>
   </div>
 
-  <p class="needs">Compare the command and registry ID with the signed site tag before using it. Install GnuPG and run it on the host of a running, synced validator with an active participation key. The installer shows every step and asks for automated or custom setup before it changes anything.</p>
+  <p class="needs">The quick install trusts whatever nup.run serves. The verified install runs the installer only if its hash is approved in the on-chain installer registry; compare that command and the registry ID in it with the signed site tag before using it. Install GnuPG and run it on the host of a running, synced validator with an active participation key. The installer shows every step and asks for automated or custom setup before it changes anything.</p>
 
   <nav class="links">
     <a href="https://github.com/AlgoNode/nodely-updater/blob/v@VERSION@/docs/USER-GUIDE.md">Guides &amp; documentation</a>
