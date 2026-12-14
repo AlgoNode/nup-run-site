@@ -56,7 +56,8 @@ main { flex: 1; width: 100%; max-width: 40rem; margin: 0 auto; padding: 3rem 1.2
 .term { background: var(--nu-card); border: 1px solid var(--nu-border); border-radius: 14px; box-shadow: var(--nu-shadow); overflow: hidden; }
 .term-bar { display: flex; gap: .4rem; padding: .6rem .85rem; background: var(--nu-panel); border-bottom: 1px solid var(--nu-hair); }
 .term-bar i { width: .6rem; height: .6rem; border-radius: 50%; background: var(--nu-border); }
-.term-line { display: flex; align-items: center; }
+.term-line { display: flex; align-items: flex-start; }
+.term-line .copy { margin-top: .75rem; }
 .term pre { flex: 1; margin: 0; padding: 1rem 1.1rem; overflow-x: auto; color: var(--nu-fg); }
 .term .k { color: var(--nu-accent); }
 .copy { font: inherit; font-size: var(--text-label); font-weight: 500; color: var(--nu-fg); background: var(--nu-elevated); border: 1px solid var(--nu-border); border-radius: 6px; margin-right: .75rem; padding: .35rem .7rem; cursor: pointer; }

@@ -67,6 +67,19 @@ for env in networks/*.env; do
         grep -Eq "script-src[^;]*unsafe-(inline|eval)" <<< "$local_csp" && fail "$name local copy allows inline or eval scripts"
         grep -Eq '<(script|link)[^>]+(src|href)="(/|https?:)[^"]*\.(js|css)"' "$site/nup-local.html" && fail "$name local copy loads an external script or style"
         grep -Fq "$NETWORK_LABEL" "$site/nup-local.html" || fail "$name local copy does not name the network"
+        # Both pages show the copy commands as render.py lays them out: several lines, each but the last continued.
+        python3 - "$site/index.html" "$site/nup-local.html" <<'PY' || fail "$name copy commands lost their layout"
+import html, re, sys
+pages = [[html.unescape(b) for b in re.findall(r'<pre><code>(.*?)</code></pre>', open(f, encoding='utf-8').read(), re.S)] for f in sys.argv[1:]]
+assert pages[0] == pages[1] and len(pages[0]) == 3, 'the local copy shows other commands'
+for text in pages[0]:
+    if text.startswith('Installation pending multisig approval'):
+        continue
+    lines = text.split('\n')
+    cont = ' `' if text.startswith('& {') else ' \\'
+    assert len(lines) >= 10 and all(line.endswith(cont) for line in lines[:-1]), text[:40]
+    assert not re.search(r'[ \t\r]\n|[ \t\r]$|\t', text), 'whitespace before a line break'
+PY
         (cd app && bun scripts/budget.ts ".build/$name-manifest.json" "$site") || fail "$name bundle budget"
         echo "PASS site: $name app shell, worker exclusions, local copy and CSP"
     )
