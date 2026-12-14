@@ -36,7 +36,7 @@ The same page is also an installable app (PWA), with sections for Governance, Va
 
 `bash tests/site.sh` builds every network and checks the gate, the release pin, that the installers match the signed release, that an altered checksum list is refused, and that the stylesheet keeps to the named type scale.
 
-Every push to `main` runs the tests and deploys to the Cloudflare Pages project `nup-run` (GitHub Actions, `.github/workflows/site.yml`). Pull requests run the tests only. `./deploy.sh <network> [--branch NAME]` deploys by hand, or to a preview alias.
+Every push to `main` runs the tests, then the `deploy` job ships to the Cloudflare Pages project `nup-run` (GitHub Actions, `.github/workflows/site.yml`). The deploy job uses the `production` environment: it waits until urtho or ctibo approves it in the Actions UI (Review deployments), and only that environment holds the Cloudflare secrets. Pull requests run the tests only. `./deploy.sh <network> [--branch NAME]` deploys by hand, or to a preview alias.
 
 ## Licence
 

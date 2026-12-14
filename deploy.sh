@@ -1,6 +1,7 @@
 #!/bin/bash
 # Build the nup.run site for one network and deploy it to Cloudflare Pages. GitHub Actions runs this on every
-# push to main; run it by hand only to redeploy or to publish a preview.
+# push to main, after a reviewer approves the production environment; run it by hand only to redeploy or to
+# publish a preview.
 #   CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... ./deploy.sh NETWORK [--branch NAME]
 # The token needs Pages edit on the account holding the nup-run project. Branch main is production (nup.run);
 # any other branch gets a preview alias. WRANGLER names the wrangler command (default: bunx wrangler@4.172.1).
