@@ -53,7 +53,8 @@ main { flex: 1; width: 100%; max-width: 40rem; margin: 0 auto; padding: 3rem 1.2
 .tabs button[aria-selected="true"] { color: var(--nu-fg); font-weight: 600; border-bottom-color: var(--nu-accent); }
 [role="tabpanel"] { padding-top: 1.25rem; }
 
-.term { background: var(--nu-card); border: 1px solid var(--nu-border); border-radius: 14px; box-shadow: var(--nu-shadow); overflow: hidden; }
+/* The install commands are long multi-line shell text: the block breaks out of main's 40rem column to the page width. */
+.term { width: min(96vw, 96rem); margin-left: calc(50% - min(48vw, 48rem)); background: var(--nu-card); border: 1px solid var(--nu-border); border-radius: 14px; box-shadow: var(--nu-shadow); overflow: hidden; }
 .term-bar { display: flex; gap: .4rem; padding: .6rem .85rem; background: var(--nu-panel); border-bottom: 1px solid var(--nu-hair); }
 .term-bar i { width: .6rem; height: .6rem; border-radius: 50%; background: var(--nu-border); }
 .term-line { display: flex; align-items: flex-start; }
