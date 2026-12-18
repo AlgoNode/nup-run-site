@@ -305,6 +305,12 @@ export function derive(input: GateCall[], abi: Abi): Model {
       ])
       continue
     }
+    // An application update with no method: the pre-minted app ID receiving its gate program (the minter's
+    // placeholder allows one update), or an upgrade carried out outside the gate's own upgrade() method.
+    if (c.update && !c.method) {
+      item(c, 'upgrade', [{ addr: c.sender }, ' replaced the gate program (application update)'])
+      continue
+    }
     // A gate on a pre-minted app ID (format 5) is installed by one setup call instead of its create call.
     if (c.method === 'setup' && c.args.length === 5) {
       const admins = Array.isArray(c.args[0]) ? c.args[0].length : '?'

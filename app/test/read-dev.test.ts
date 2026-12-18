@@ -160,6 +160,13 @@ t('format 5: setup on a pre-minted app ID, a setPolicy and a setBootstrap decisi
   const bootBallot = sha(method('setBootstrap').getSelector(), itob(2n), ...digests)
   const model = derive(
     [
+      // The minter's placeholder update installs the program: no method, no arguments.
+      {
+        ...call(robot, 'setup', [seats, guardianAddr, 2_714_516_089n, 3_817_328_145n, 900n], [], 29),
+        txid: 'UPD',
+        appArgs: [],
+        update: true,
+      },
       call(robot, 'setup', [seats, guardianAddr, 2_714_516_089n, 3_817_328_145n, 900n], [], 30),
       call(
         seats[0] as string,
@@ -181,6 +188,9 @@ t('format 5: setup on a pre-minted app ID, a setPolicy and a setBootstrap decisi
   expect(model.unknown).toBe(0)
   const text = (i: (typeof model.items)[0] | undefined) =>
     i?.parts.map((p) => (typeof p === 'string' ? p : 'addr' in p ? p.addr : p.target)).join('')
+  expect(text(model.items.find((i) => i.kind === 'upgrade'))).toBe(
+    `${robot} replaced the gate program (application update)`,
+  )
   const setup = model.items.find((i) => i.kind === 'create')
   expect(text(setup)).toBe(
     `Gate set up by ${robot}: 5 seats, guardian ${guardianAddr}, Réti registry 2714516089, delegation registry 3817328145, upgrade wait 900 s`,

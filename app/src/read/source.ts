@@ -21,6 +21,8 @@ export interface GateCall {
   logs: Uint8Array[]
   /** The call that created the gate. */
   create: boolean
+  /** An application update: replaces the gate's programs (on a pre-minted app ID, installs the gate). */
+  update?: boolean
 }
 
 export interface ChainSource {
@@ -68,6 +70,7 @@ export async function blockCalls(round: number, appId = cfg.appId): Promise<Gate
       appArgs: txn.applicationCall.appArgs.map((a) => new Uint8Array(a)),
       logs: (ad.evalDelta?.logs ?? []).map((l) => new Uint8Array(l)),
       create,
+      update: txn.applicationCall.onComplete === algosdk.OnApplicationComplete.UpdateApplicationOC,
     })
   }
   return out
@@ -112,7 +115,7 @@ interface IndexerTxn {
   'round-time': number
   sender: string
   'created-application-index'?: number
-  'application-transaction'?: { 'application-id': number; 'application-args'?: string[] }
+  'application-transaction'?: { 'application-id': number; 'application-args'?: string[]; 'on-completion'?: string }
   logs?: string[]
 }
 
@@ -141,6 +144,7 @@ export class IndexerSource implements ChainSource {
           appArgs: (app['application-args'] ?? []).map(b64),
           logs: (t.logs ?? []).map(b64),
           create,
+          update: app['on-completion'] === 'update',
         })
       }
       next = r.transactions.length ? r['next-token'] : undefined
