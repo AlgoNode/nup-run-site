@@ -129,6 +129,15 @@ function stub() {
   }) as typeof fetch
 }
 const boxNames = (txn: algosdk.Transaction | undefined) => txn?.applicationCall?.boxes.map((b) => hex(b.name)) ?? []
+// Every governance call ends with one spare reference (install.sh): the read budget a gate above 8,192 bytes needs.
+const budget = hex(utf8('install.sh'))
+
+test('pause, a call that reads no box, still carries the budget reference a format 5 gate needs', async () => {
+  stub()
+  boxes.clear()
+  const r = await build({ method: 'pause', args: [] }, seat)
+  expect(boxNames(r.txns.at(-1))).toEqual([budget])
+})
 
 test('propose: deposit, then proposeRelease with p‖manifest‖flags, fee 2,000 (GOVERNANCE.md step 4)', async () => {
   stub()
@@ -159,7 +168,7 @@ test('propose: deposit, then proposeRelease with p‖manifest‖flags, fee 2,000
       concat([Uint8Array.from([0, 16]), masks]),
     ].map(hex),
   )
-  expect(boxNames(call)).toEqual([hex(proposalKey(manifest, 3))])
+  expect(boxNames(call)).toEqual([hex(proposalKey(manifest, 3)), budget])
   expect(call?.fee).toBe(2_000n)
   // The same manifest with these flags is refused before simulating; other flags make another bundle.
   boxes.set(toB64(proposalKey(manifest, 3)), concat([itob(5), itob(3), itob(0), digests, masks]))
@@ -182,7 +191,7 @@ t('binary-only: early records referenced, 32,900 for each new one, access list; 
   expect(r.refusal).toBeUndefined()
   const [pay, call] = r.txns
   expect(pay?.payment?.amount).toBe(BigInt(proposalDeposit(2, 1)))
-  expect(boxNames(call)).toEqual([proposalKey(manifest, 5), earlyKey(d(0xaa)), earlyKey(d(0xbb))].map(hex))
+  expect(boxNames(call)).toEqual([...[proposalKey(manifest, 5), earlyKey(d(0xaa)), earlyKey(d(0xbb))].map(hex), budget])
   const attester = algosdk.encodeAddress(d(9))
   const refused = await build({ method: 'proposeRelease', args: [5n, 3n, 0n, manifest, digests, 5, masks] }, attester)
   expect(refused.refusal).toBe('binary-only needs a critical flag and an admin seat')
@@ -195,7 +204,7 @@ t('the form action from a local file is the group the gate expects', async () =>
   const m = await localManifest(bytes)
   const r = await build(bundleAction(m, 2), seat)
   const call = r.txns.at(-1)
-  expect(boxNames(call)).toEqual([hex(proposalKey(await sha256(bytes), 2))])
+  expect(boxNames(call)).toEqual([hex(proposalKey(await sha256(bytes), 2)), budget])
   expect(hex(call?.applicationCall?.appArgs[6] as Uint8Array)).toBe('02')
   expect(hex(call?.applicationCall?.appArgs[7] as Uint8Array)).toBe(
     hex(concat([Uint8Array.from([0, 16]), itob(1), itob(0x4000)])),
@@ -212,7 +221,10 @@ t(
     const none = await build(a, seat)
     expect(none.refusal).toContain('release not proposed')
     expect(none.blocking).toBe(true)
-    expect(boxNames(none.txns[0])).toEqual([releaseKey(target), holdKey(target), proposalKey(manifest, 1)].map(hex))
+    expect(boxNames(none.txns[0])).toEqual([
+      ...[releaseKey(target), holdKey(target), proposalKey(manifest, 1)].map(hex),
+      budget,
+    ])
     await expect(review(a, seat)).rejects.toThrow('release not proposed')
     // A bundle of the same manifest with other flags does not count.
     boxes.set(toB64(proposalKey(manifest, 0)), concat([itob(5), itob(3), itob(0), target, other, itob(1), itob(2)]))
@@ -229,9 +241,10 @@ t(
     // reject does not read the proposal; hold also references the early record and pays for a new one.
     expect(boxNames((await build({ method: 'reject', args: [target, manifest, 1] }, seat)).txns[0])).toEqual([
       hex(holdKey(target)),
+      budget,
     ])
     const hold = await build({ method: 'hold', args: [target] }, seat)
-    expect(boxNames(hold.txns.at(-1))).toEqual([holdKey(target), earlyKey(target)].map(hex))
+    expect(boxNames(hold.txns.at(-1))).toEqual([...[holdKey(target), earlyKey(target)].map(hex), budget])
     expect(hold.txns[0]?.payment?.amount).toBe(BigInt(2500 + 400 * 73 + 32_900))
   },
 )
