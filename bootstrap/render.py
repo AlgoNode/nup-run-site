@@ -42,6 +42,11 @@ def main():
     else:
         registry, site, page = sys.argv[2:]
         text = Path(page).read_text()
+        # The registry check exists only on a network with an installer registry (mainnet has none: its verified
+        # install reads the gate's own script boxes). Without one, the page drops every <!--registry--> part.
+        marked = re.compile(r'[ ]*<!--registry-->\n?(.*?)[ ]*<!--/registry-->(\n?)', re.S)
+        keep = lambda m: m[1] if m[1].endswith('\n') else m[1] + m[2]
+        text = marked.sub(keep if registry else (lambda m: ''), text)
     if registry and not re.fullmatch('[1-9][0-9]{0,19}', registry):
         raise SystemExit('invalid installer registry ID')
     for ext in ('sh', 'ps1'):
@@ -56,8 +61,6 @@ def main():
             body = command(ext, check) if registry else 'Installation pending multisig approval on ' + network
             text = text.replace('@CHECK_' + ext.upper() + '@', html.escape(body))
     if page is not None:
-        if not registry:
-            text = text.replace('class="copy"', 'class="copy" disabled')
         Path(page).write_text(text)
 
 

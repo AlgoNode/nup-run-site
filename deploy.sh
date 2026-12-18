@@ -14,18 +14,38 @@ branch=main
 if [[ ${1:-} == --branch ]]; then branch=${2:?branch name}; fi
 : "${CLOUDFLARE_API_TOKEN:?set CLOUDFLARE_API_TOKEN}" "${CLOUDFLARE_ACCOUNT_ID:?set CLOUDFLARE_ACCOUNT_ID}"
 bash tests/site.sh
-# Never deploy an inactive bootstrap or publish dispatchers before approval.
 # shellcheck source=/dev/null
 source "networks/$network.env"
-[[ ${INSTALLER_APP_ID:-} =~ ^[1-9][0-9]*$ ]] || { echo "installer registry pending deployment" >&2; exit 1; }
 out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
 ./build.sh "$network" "$out"
-for file in install.sh install.ps1; do
-    digest=$(sha256sum "$out/$file" | cut -d" " -f1)
+if [[ -n ${INSTALLER_APP_ID:-} ]]; then
+    # A network with an installer registry: never publish dispatchers before the registry approves them.
+    [[ $INSTALLER_APP_ID =~ ^[1-9][0-9]*$ ]] || { echo "invalid installer registry" >&2; exit 1; }
+    for file in install.sh install.ps1; do
+        digest=$(sha256sum "$out/$file" | cut -d" " -f1)
+        while read -r host; do
+            curl -qfsS --proto "=https" "$host/v2/applications/$INSTALLER_APP_ID/box?name=str:$file" |
+                jq -e --arg d "$digest" '(.value|@base64d)==$d' >/dev/null || { echo "approval missing for $file at $host" >&2; exit 1; }
+        done < <(python3 bootstrap/render.py "$NETWORK" hosts)
+    done
+else
+    # No installer registry (mainnet): the verified install runs the gate's own script boxes, so nothing on this site
+    # needs approval first. The gate's nup-local.html box names the local copy the admins approved (setBootstrap):
+    # production refuses a build whose local copy differs from it once it is set.
+    digest=$(sha256sum "$out/nup-local.html" | cut -d" " -f1)
     while read -r host; do
-        curl -qfsS --proto "=https" "$host/v2/applications/$INSTALLER_APP_ID/box?name=str:$file" |
-            jq -e --arg d "$digest" '(.value|@base64d)==$d' >/dev/null || { echo "approval missing for $file at $host" >&2; exit 1; }
+        if box=$(curl -qfsS --proto "=https" "$host/v2/applications/$APP_ID/box?name=str:nup-local.html" 2>/dev/null); then
+            if jq -e --arg d "$digest" '(.value|@base64d)==$d' >/dev/null <<< "$box"; then
+                echo "gate $APP_ID approves this nup-local.html ($digest) at $host"
+            elif [[ $branch == main ]]; then
+                echo "gate $APP_ID approves another nup-local.html at $host, not $digest" >&2; exit 1
+            else
+                echo "preview: gate $APP_ID approves another nup-local.html at $host, not $digest" >&2
+            fi
+        else
+            echo "gate $APP_ID has no nup-local.html box yet at $host: the admins have not voted the bootstrap scripts" >&2
+        fi
     done < <(python3 bootstrap/render.py "$NETWORK" hosts)
-done
+fi
 read -ra wrangler <<< "${WRANGLER:-bunx wrangler@4.172.1}"
 WRANGLER_SEND_METRICS=false "${wrangler[@]}" pages deploy "$out" --project-name nup-run --branch "$branch" --commit-dirty=true
