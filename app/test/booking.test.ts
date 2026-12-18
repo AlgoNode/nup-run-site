@@ -228,31 +228,46 @@ test('ARC-28 event selectors hash the bare signature (GateOpened = 0x157fb99b, a
   expect(decodeEvent(log)?.name).toBe('GateOpened')
 })
 
-// Live, read-only (NUP_LIVE=1): testnet gate 781261064 with registry 781261050. Its two grants are found and their
-// scope verified; B's cancel simulates (GateCancelled); a booking simulates up to the gate's release check, since
-// the testnet gate has no approved release yet. Nothing is submitted.
+// Live, read-only (NUP_LIVE=1): the build's gate (mainnet 3814814814) and its delegation registry. Their grants are
+// found and their scope verified; B's cancel simulates (GateCancelled); a booking of an unknown release simulates up
+// to the gate's release check. Nothing is submitted. Until a node grants to the gate there is nothing to find.
 test.skipIf(process.env.NUP_LIVE !== '1')(
-  'testnet: find the registry grants, simulate B cancel and a booking',
+  'live gate: find the registry grants, simulate B cancel and a booking',
   async () => {
     const { liveSource } = await import('../src/validator/source')
     const tx = await import('../src/tx')
     const src = liveSource()
-    const chain = await readChain(src, 781362887)
+    const chain = await readChain(src, Number(cfg.appId))
+    expect(chain.gate.program.kind).toBe('current')
     expect(chain.gate.registryPinned).toBe('current')
     expect(chain.gate.tiers).toBe(true)
-    // Gate 781362887 (0.5.8) and its registry are new: until a testnet node grants to it there is nothing to book.
+    // Format 5: 8,551 + 4 program bytes, 363 above 8,192.
+    expect(chain.gate.excess).toBe(363)
     if (!chain.grants.length) {
-      console.log('testnet registry 781362885 has no grants yet: booking simulation skipped')
+      console.log(`registry ${chain.gate.delegation} has no grants yet: booking simulation skipped`)
       return
     }
     const owner = chain.grants[0]?.owner as string
     const nodes = await findNodes(src, chain, owner)
     expect(nodes.length).toBeGreaterThan(0)
     const node = nodes[0]
-    if (!node?.delegate) throw new Error('no testnet node')
+    if (!node?.delegate) throw new Error('no node')
     expect(node.scopeOk).toBe(true)
     const sp = await tx.suggested()
-    const booked = { ...node, permit: { grants: node.grants.map((g) => g?.id), delegate: node.delegate } as never }
+    // A live (not stale) booking of the approved release, if any, so the gate checks B's grants.
+    const approved = chain.releases.find((r) => !r.early)
+    const permit = {
+      target: approved?.target ?? new Uint8Array(32),
+      approvalId: approved?.approvalId ?? new Uint8Array(32),
+      kind: 0,
+      cycle: chain.gate.cycle,
+      until: BigInt(chain.gate.round + 2000),
+      start: BigInt(chain.gate.time + 3000),
+      end: BigInt(chain.gate.time + 3300),
+      grants: node.grants.map((g) => g?.id),
+      delegate: node.delegate,
+    }
+    const booked = { ...node, permit: permit as never }
     const cancel = await tx.simulate(cancelGroup(cancelInput(chain, booked, node.delegate, Number(sp.minFee)), sp))
     expect(cancel.ok).toBe(true)
     expect(cancel.events.map((e) => e.name)).toEqual(['GateCancelled'])
