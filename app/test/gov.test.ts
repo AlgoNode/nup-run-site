@@ -61,7 +61,11 @@ test.skipIf(!live)('testnet: approveRelease from a seat references t, H, pâ€–mâ€
   const r = await build({ method: 'approveRelease', args: [target, manifest, 0] }, seats[0] as string)
   const call = r.txns.at(-1)
   const names = call?.applicationCall?.boxes.map((b) => hex(b.name)) ?? []
-  expect(names).toEqual([releaseKey(target), holdKey(target), proposalKey(manifest, 0)].map(hex))
+  // Plus the spare read-budget reference every governance call carries (a format 5 gate needs it).
+  expect(names).toEqual([
+    ...[releaseKey(target), holdKey(target), proposalKey(manifest, 0)].map(hex),
+    hex(utf8('install.sh')),
+  ])
   expect(call?.fee).toBe(20_000n)
   expect(r.refusal).toContain('release not proposed')
   expect((await simulate(r.txns)).failure).toContain('release not proposed')
