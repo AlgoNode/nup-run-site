@@ -22,8 +22,8 @@ export function calls(arc: { methods: MethodJson[]; events: EventJson[] } | null
   function event(name: string, values: algosdk.ABIValue[]): Uint8Array {
     const e = (arc?.events ?? []).find((x) => x.name === name) as EventJson
     const types = e.args.map((a) => a.type).join(',')
-    // ARC-28: SHA-512/256 of "Name(types)" without a return type (the compiled contract logs 0446ba9d for
-    // GrowthReserveChanged(uint64,uint64)).
+    // ARC-28: SHA-512/256 of "Name(types)" without a return type (the compiled 0.5.14 contract logs e9506e0a for
+    // PolicyChanged(uint64,uint64,uint64,uint64,uint64,uint64)).
     const sel = sha512_256(new TextEncoder().encode(`${name}(${types})`)).slice(0, 4)
     return Uint8Array.from([...sel, ...algosdk.ABIType.from(`(${types})`).encode(values)])
   }

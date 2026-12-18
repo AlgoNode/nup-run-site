@@ -226,6 +226,11 @@ const bounds: Record<string, [bigint, bigint]> = {
   'setSmallPolicy.threshold': [1n, 100_000n],
   'setGrowthReserve.basisPoints': [0n, 10_000n],
   'setHoldRounds.rounds': [1300n, 216_000n],
+  // Format 4 and later: setPolicy replaces the three votes above.
+  'setPolicy.ordinary': [1n, 60n],
+  'setPolicy.threshold': [1n, 100_000n],
+  'setPolicy.basisPoints': [0n, 10_000n],
+  'setPolicy.rounds': [1300n, 216_000n],
   'setAutoAttesters.early': [0n, 5n],
   'approveUpgrade.target': [0n, 2n],
   'cancelUpgrade.target': [0n, 2n],
@@ -238,6 +243,7 @@ const labels: Record<string, string> = {
   rotateGuardian: 'Rotate guardian',
   setSmallPolicy: 'Set small-validator policy',
   setGrowthReserve: 'Set growth reserve',
+  setPolicy: 'Set calendar and hold policy',
   resume: 'Resume installations',
   approveUpgrade: 'Approve a contract upgrade',
   cancelUpgrade: 'Cancel a pending upgrade',
@@ -249,6 +255,11 @@ const hints: Record<string, string> = {
   'setHoldRounds.rounds': '1,300 to 216,000 rounds (about 1 hour to 7 days); applies to later holds only.',
   'setSmallPolicy.threshold': 'Millionths of online stake: 10,000 is 1%.',
   'setGrowthReserve.basisPoints': 'Basis points: 500 is 5%.',
+  'setPolicy.ordinary': 'Ordinary small-validator starts per hour, 1 to 60.',
+  'setPolicy.maximum': 'Most small-validator starts per hour, priority included; at least the ordinary limit.',
+  'setPolicy.threshold': 'Small-validator threshold in millionths of online stake: 10,000 is 1%.',
+  'setPolicy.basisPoints': 'Growth reserve of the stake-weighted calendar in basis points: 500 is 5%.',
+  'setPolicy.rounds': 'Hold length, 1,300 to 216,000 rounds (about 1 hour to 7 days); applies to later holds only.',
   'setAutoAttesters.early':
     'Automated vouches that open a release early, 0 to the number of keys; 0 closes the early path. A new set voids earlier vouches.',
   'approveUpgrade.target': '0 the gate, 1 its delegation registry, 2 give up upgrades for good (every other field 0).',
@@ -298,7 +309,10 @@ function OtherMatters({
   const fields = useMemo(() => (method(m)?.args ?? []).filter((a) => a.name !== 'sequence'), [m])
   const parsed = fields.map((f) => parseField(m, f.name ?? '', String(f.type), values[f.name ?? ''] ?? ''))
   const policy =
-    m === 'setSmallPolicy' && typeof parsed[0] === 'bigint' && typeof parsed[1] === 'bigint' && parsed[1] < parsed[0]
+    (m === 'setSmallPolicy' || m === 'setPolicy') &&
+    typeof parsed[0] === 'bigint' &&
+    typeof parsed[1] === 'bigint' &&
+    parsed[1] < parsed[0]
   const errors = parsed.map((p) => (typeof p === 'string' ? p : null))
   if (!available.length) return null
   return (

@@ -39,7 +39,8 @@ t('release proposals group the voting sessions by their on-chain version, open o
   const s = seats as [string, string, string, string, string]
   const a1 = ballot('approveRelease', 1n, T1, M1, Uint8Array.of(0))
   const a3 = ballot('approveRelease', 2n, T3, M3, Uint8Array.of(0))
-  const growth = ballot('setGrowthReserve', 2n, itob(800n))
+  // setPolicy (format 4 and later) carries the whole policy: growth reserve 800 basis points.
+  const growth = ballot('setPolicy', 2n, ...[15n, 20n, 10_000n, 800n, 30_900n].map(itob))
   const history = [
     proposed(s[0], 0, [4, 3, 0], M4, [T4]),
     proposed(robot, 1, [4, 4, 1], M1, [T1, T2]),
@@ -55,7 +56,7 @@ t('release proposals group the voting sessions by their on-chain version, open o
     call(s[0], 'approveRelease', [2n, T3, M3, 0], [event('Vote', [2n, 0n, a3])]),
     call(s[1], 'reject', [2n, T3, M3, 0], [event('Rejected', [2n, 1n, T3, M3, 0])]),
     call(robot, 'attestRelease', [T3, M3, 0, 1, R], [event('Attested', [robot, 1n, T3, M3, 1, R])]),
-    call(s[3], 'setGrowthReserve', [2n, 800n], [event('Vote', [2n, 3n, growth])]),
+    call(s[3], 'setPolicy', [2n, ...[15n, 20n, 10_000n, 800n, 30_900n]], [event('Vote', [2n, 3n, growth])]),
     call(s[4], 'checkIn', [], [event('CheckedIn', [4n])]),
   ]
   const model = derive(history, makeAbi(arc))

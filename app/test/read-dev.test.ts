@@ -31,7 +31,8 @@ t('the release ballot hashes the flags byte: sha256(selector ‖ itob(seq) ‖ t
 t('5 seats: one reject raises the threshold, holds and attestations show, abstain keeps the ballot', () => {
   const abi = makeAbi(arc)
   const approve = sha(method('approveRelease').getSelector(), itob(1n), T, M, F)
-  const growth = sha(method('setGrowthReserve').getSelector(), itob(1n), itob(800n))
+  // Format 4 and later vote the whole policy at once (setPolicy); the growth reserve goes to 800 basis points.
+  const growth = sha(method('setPolicy').getSelector(), itob(1n), ...[15n, 20n, 10_000n, 800n, 30_900n].map(itob))
   const calls = [
     call(seats[0] as string, 'approveRelease', [1n, T, M, 1], [event('Vote', [1n, 0n, approve])]),
     call(seats[1] as string, 'reject', [1n, T, M, 1], [event('Rejected', [1n, 1n, T, M, 1])]),
@@ -40,7 +41,12 @@ t('5 seats: one reject raises the threshold, holds and attestations show, abstai
     call(seats[3] as string, 'checkIn', [], [event('CheckedIn', [3n])]),
     call(seats[4] as string, 'approveRelease', [1n, T, M, 1], [event('Vote', [1n, 4n, approve])]),
     call(seats[4] as string, 'abstain', [1n], [event('Abstained', [1n, 4n])]),
-    call(seats[3] as string, 'setGrowthReserve', [1n, 800n], [event('Vote', [1n, 3n, growth])]),
+    call(
+      seats[3] as string,
+      'setPolicy',
+      [1n, ...[15n, 20n, 10_000n, 800n, 30_900n]],
+      [event('Vote', [1n, 3n, growth])],
+    ),
   ]
   // Calls arrive in any order and twice (versions + block scan); derive dedups and orders them.
   const model = derive([...calls].reverse().concat(calls.slice(0, 2)), abi)
@@ -68,10 +74,10 @@ t('5 seats: one reject raises the threshold, holds and attestations show, abstai
     },
   ])
   const open = openProposals(model.proposals, 1n)
-  expect(open.map((p) => p.method).sort()).toEqual(['approveRelease', 'setGrowthReserve'])
+  expect(open.map((p) => p.method).sort()).toEqual(['approveRelease', 'setPolicy'])
   const release = open.find((p) => p.method === 'approveRelease')
   expect(release).toMatchObject({ ballot: hex(approve), target: hex(T), manifest: hex(M), flags: 1 })
-  // State after these calls: seat 0 and 4 approve, seat 1 rejects, seat 2 holds (no ballot), seat 3 votes growth.
+  // State after these calls: seat 0 and 4 approve, seat 1 rejects, seat 2 holds (no ballot), seat 3 votes the policy.
   const ballots: (Ballot | null)[] = [
     { kind: 'approve', hash: hex(approve) },
     { kind: 'reject', hash: hex(approve) },
@@ -140,6 +146,54 @@ t('roster and automated attester changes list the addresses from the call', () =
   expect(decision?.kind).toBe('decision')
   expect(decision?.parts).toContainEqual({ addr: robot })
   expect(decision?.parts).toContainEqual('; 2 vouches open early')
+})
+
+t('format 5: setup on a pre-minted app ID, a setPolicy and a setBootstrap decision', () => {
+  const abi = makeAbi(arc)
+  const guardianAddr = algosdk.encodeAddress(new Uint8Array(32).fill(8))
+  const policy = [15n, 20n, 10_000n, 800n, 30_900n]
+  const policyBallot = sha(method('setPolicy').getSelector(), itob(1n), ...policy.map(itob))
+  const sh = new TextEncoder().encode('echo unix')
+  const ps1 = new TextEncoder().encode('Write-Output windows')
+  const local = new TextEncoder().encode('ab'.repeat(32))
+  const digests = [sha(sh), sha(ps1), local]
+  const bootBallot = sha(method('setBootstrap').getSelector(), itob(2n), ...digests)
+  const model = derive(
+    [
+      call(robot, 'setup', [seats, guardianAddr, 2_714_516_089n, 3_817_328_145n, 900n], [], 30),
+      call(
+        seats[0] as string,
+        'setPolicy',
+        [1n, ...policy],
+        [event('Vote', [1n, 0n, policyBallot]), event('PolicyChanged', [1n, ...policy])],
+        31,
+      ),
+      call(
+        seats[1] as string,
+        'setBootstrap',
+        [2n, sh, ps1, local],
+        [event('Vote', [2n, 1n, bootBallot]), event('BootstrapChanged', [2n, ...digests])],
+        32,
+      ),
+    ],
+    abi,
+  )
+  expect(model.unknown).toBe(0)
+  const text = (i: (typeof model.items)[0] | undefined) =>
+    i?.parts.map((p) => (typeof p === 'string' ? p : 'addr' in p ? p.addr : p.target)).join('')
+  const setup = model.items.find((i) => i.kind === 'create')
+  expect(text(setup)).toBe(
+    `Gate set up by ${robot}: 5 seats, guardian ${guardianAddr}, Réti registry 2714516089, delegation registry 3817328145, upgrade wait 900 s`,
+  )
+  expect(model.proposals.get(hex(policyBallot))?.decided?.round).toBe(31)
+  expect(text(model.items.find((i) => i.kind === 'vote' && i.round === 31))).toContain(
+    'policy: small validators 15 / 20 per hour below 1.0000% of online stake, growth reserve 8%, hold length 30,900 rounds',
+  )
+  expect(model.proposals.get(hex(bootBallot))?.decided?.round).toBe(32)
+  expect(text(model.items.find((i) => i.kind === 'vote' && i.round === 32))).toContain(
+    `install.sh sha256 ${hex(sha(sh)).slice(0, 12)}…, install.ps1 sha256 ${hex(sha(ps1)).slice(0, 12)}…, nup-local.html sha256 abababababab…`,
+  )
+  expect(model.items.filter((i) => i.kind === 'decision').map((i) => i.round)).toEqual([32, 31])
 })
 
 t('state of the next contract: seen (last active round per seat) and holdRounds', () => {

@@ -325,7 +325,7 @@ describe.skipIf(!run)('governor-votes on a private ledger', () => {
       { method: 'hold', args: [t1] },
       { method: 'approveRelease', args: [t1, m1, 0] },
       { method: 'reject', args: [t1, m1, 0] },
-      { method: 'setHoldRounds', args: [1300n] },
+      { method: 'setPolicy', args: [15n, 20n, 10_000n, 500n, 1300n] },
     ])
       expect((await act(attester, a)).sim.failure).toContain('not a current admin')
     const { rolesOf } = await import('../src/gov/roles')

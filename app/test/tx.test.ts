@@ -38,9 +38,14 @@ test.skipIf(!live)('a seat withdrawVote simulates on the testnet gate', async ()
 
 test('ARC-28 event selectors hash the signature without a return type', async () => {
   const { decodeEvent } = await import('../src/tx')
-  // The compiled gate logs 0x0446ba9d for GrowthReserveChanged(uint64,uint64).
-  const log = Uint8Array.from([0x04, 0x46, 0xba, 0x9d, ...new Uint8Array(7), 1, ...new Uint8Array(7), 5])
-  expect(decodeEvent(log)?.name).toBe('GrowthReserveChanged')
+  // The compiled gate (NodeUp 0.5.14 contract/approval.teal) logs 0xe9506e0a for
+  // PolicyChanged(uint64,uint64,uint64,uint64,uint64,uint64) and 0x97e0681b for
+  // BootstrapChanged(uint64,byte[32],byte[32],byte[64]).
+  const word = (v: number) => [...new Uint8Array(7), v]
+  const policy = Uint8Array.from([0xe9, 0x50, 0x6e, 0x0a, ...[1, 15, 20, 100, 5, 200].flatMap(word)])
+  expect(decodeEvent(policy)?.name).toBe('PolicyChanged')
+  const bootstrap = Uint8Array.from([0x97, 0xe0, 0x68, 0x1b, ...word(2), ...new Uint8Array(128)])
+  expect(decodeEvent(bootstrap)?.name).toBe('BootstrapChanged')
 })
 
 test('wallet signs only the connected sender and must return the exact transaction reviewed', async () => {
