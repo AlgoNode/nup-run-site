@@ -16,7 +16,7 @@ if [[ ${1:-} == --branch ]]; then branch=${2:?branch name}; fi
 bash tests/site.sh
 # shellcheck source=/dev/null
 source "networks/$network.env"
-out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
+out=$(mktemp -d); trap 'rm -rf "$out" "$out.box"' EXIT
 ./build.sh "$network" "$out"
 if [[ -n ${INSTALLER_APP_ID:-} ]]; then
     # A network with an installer registry: never publish dispatchers before the registry approves them.
@@ -34,16 +34,19 @@ else
     # production refuses a build whose local copy differs from it once it is set.
     digest=$(sha256sum "$out/nup-local.html" | cut -d" " -f1)
     while read -r host; do
-        if box=$(curl -qfsS --proto "=https" "$host/v2/applications/$APP_ID/box?name=str:nup-local.html" 2>/dev/null); then
-            if jq -e --arg d "$digest" '(.value|@base64d)==$d' >/dev/null <<< "$box"; then
-                echo "gate $APP_ID approves this nup-local.html ($digest) at $host"
-            elif [[ $branch == main ]]; then
-                echo "gate $APP_ID approves another nup-local.html at $host, not $digest" >&2; exit 1
-            else
-                echo "preview: gate $APP_ID approves another nup-local.html at $host, not $digest" >&2
-            fi
-        else
+        # A missing box (404) is the only state that lets a deploy go ahead unchecked; any other failure stops it.
+        code=$(curl -qsS --proto "=https" -o "$out.box" -w '%{http_code}' "$host/v2/applications/$APP_ID/box?name=str:nup-local.html") ||
+            { echo "could not read gate $APP_ID at $host" >&2; exit 1; }
+        if [[ $code == 404 ]]; then
             echo "gate $APP_ID has no nup-local.html box yet at $host: the admins have not voted the bootstrap scripts" >&2
+        elif [[ $code != 200 ]]; then
+            echo "gate $APP_ID box read at $host answered HTTP $code" >&2; exit 1
+        elif jq -e --arg d "$digest" '(.value|@base64d)==$d' "$out.box" >/dev/null; then
+            echo "gate $APP_ID approves this nup-local.html ($digest) at $host"
+        elif [[ $branch == main ]]; then
+            echo "gate $APP_ID approves another nup-local.html at $host, not $digest" >&2; exit 1
+        else
+            echo "preview: gate $APP_ID approves another nup-local.html at $host, not $digest" >&2
         fi
     done < <(python3 bootstrap/render.py "$NETWORK" hosts)
 fi

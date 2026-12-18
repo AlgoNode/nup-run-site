@@ -112,6 +112,8 @@ PY
         grep -Fq "$NETWORK_LABEL" "$site/nup-local.html" || fail "$name local copy does not name the network"
         (cd app && bun scripts/budget.ts ".build/$name-manifest.json" "$site") || fail "$name bundle budget"
         echo "PASS site: $name app shell, worker exclusions, local copy and CSP"
+        # The digest admins vote into the gate's nup-local.html box (setBootstrap); compare it across machines.
+        echo "INFO site: $name nup-local.html sha256 $(sha256sum "$site/nup-local.html" | cut -d' ' -f1)"
         # The page reads the gate's script boxes (and, with an installer registry, its approved digests) in the browser
         # from the public node: shown with their digest when set, "not set yet" while absent.
         grep -Fq "data-algod=\"$ALGOD\" data-gate=\"$APP_ID\" data-registry=\"${INSTALLER_APP_ID:-}\"" "$site/index.html" || fail "$name page lacks the gate and registry source"
