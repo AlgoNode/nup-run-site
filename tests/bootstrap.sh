@@ -8,6 +8,18 @@ export work PATH=$work:$PATH
 unset NUP_CONTAINER NUP_REST
 printf '@CHECK_SH@\n@CHECK_PS1@\n' > "$work/page"
 python3 bootstrap/render.py testnet 1234 https://nup.run "$work/page"
+# NUP_REST requires two public endpoints to agree: per network, from render.py's host map. Mainnet's second is Chain.Love.
+printf '@CHECK_SH@\n@CHECK_PS1@\n' > "$work/mainnet-page"
+python3 bootstrap/render.py mainnet 1234 https://nup.run "$work/mainnet-page"
+for host in https://mainnet-api.algonode.cloud https://algod.algorand.chain.love; do
+    # Once in the Unix and once in the Windows command.
+    [[ $(grep -oF "$host" "$work/mainnet-page" | wc -l) == 2 ]] || { echo "mainnet commands lack $host" >&2; exit 1; }
+done
+if grep -q 'testnet\|4160.nodely.dev' "$work/mainnet-page"; then echo 'mainnet commands name a testnet or second Nodely endpoint' >&2; exit 1; fi
+grep -Fq 'for host in https://testnet-api.algonode.cloud https://testnet-api.4160.nodely.dev; do' "$work/page" || { echo 'testnet REST hosts changed' >&2; exit 1; }
+[[ $(python3 bootstrap/render.py mainnet hosts) == $'https://mainnet-api.algonode.cloud\nhttps://algod.algorand.chain.love' ]] || { echo 'deploy host list differs' >&2; exit 1; }
+grep -Fq 'done < <(python3 bootstrap/render.py "$NETWORK" hosts)' deploy.sh || { echo 'deploy.sh does not use the host map' >&2; exit 1; }
+echo 'PASS NUP_REST and deploy endpoints per network: mainnet algonode.cloud and Chain.Love, testnet unchanged'
 python3 - <<'PY'
 import html, os, pathlib
 work=pathlib.Path(os.environ['work'])

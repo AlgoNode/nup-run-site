@@ -42,6 +42,6 @@ Every push to `main` runs the tests, then the `deploy` job ships to the Cloudfla
 
 AGPL-3.0, like NodeUp. The Inter and JetBrains Mono fonts are under the SIL Open Font License (`fonts/OFL-*.txt`).
 
-Generate local bootstrap files with `python3 bootstrap/render.py testnet` in the verified signed checkout. The command fails if the registry ID is unset. Unix reads goal as the invoking user, then uses sudo only for a matching script. Use `ALGORAND_DATA` to select the node, `NUP_GOAL` for a goal executable path, or `NUP_CONTAINER` on Unix for a NodeKit container. Explicit `NUP_REST=1` requires two fresh public endpoint reads and jq on Unix. The deployment script requires both endpoints to return both candidate hashes.
+Generate local bootstrap files with `python3 bootstrap/render.py testnet` in the verified signed checkout. The command fails if the registry ID is unset. Unix reads goal as the invoking user, then uses sudo only for a matching script. Use `ALGORAND_DATA` to select the node, `NUP_GOAL` for a goal executable path, or `NUP_CONTAINER` on Unix for a NodeKit container. Explicit `NUP_REST=1` requires two fresh public endpoint reads and jq on Unix: testnet algonode.cloud and 4160.nodely.dev, mainnet algonode.cloud and algod.algorand.chain.love (`render.py NETWORK hosts`). The deployment script requires both endpoints to return both candidate hashes.
 
 Run `bash tests/verify.sh` for disposable signed tags and `bash tests/bootstrap.sh` for the one-liners. The PowerShell cases run when pwsh is available.

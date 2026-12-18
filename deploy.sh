@@ -22,10 +22,10 @@ out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
 ./build.sh "$network" "$out"
 for file in install.sh install.ps1; do
     digest=$(sha256sum "$out/$file" | cut -d" " -f1)
-    for host in "https://$NETWORK-api.algonode.cloud" "https://$NETWORK-api.4160.nodely.dev"; do
+    while read -r host; do
         curl -qfsS --proto "=https" "$host/v2/applications/$INSTALLER_APP_ID/box?name=str:$file" |
             jq -e --arg d "$digest" '(.value|@base64d)==$d' >/dev/null || { echo "approval missing for $file at $host" >&2; exit 1; }
-    done
+    done < <(python3 bootstrap/render.py "$NETWORK" hosts)
 done
 read -ra wrangler <<< "${WRANGLER:-bunx wrangler@4.172.1}"
 WRANGLER_SEND_METRICS=false "${wrangler[@]}" pages deploy "$out" --project-name nup-run --branch "$branch" --commit-dirty=true

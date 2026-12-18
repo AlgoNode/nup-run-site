@@ -230,7 +230,8 @@ fieldset.field label { display: inline-flex; gap: .35rem; align-items: center; }
 .trust { margin: 1.25rem 0 .5rem; font-size: var(--text-label); font-weight: 600; color: var(--nu-fg); }
 .trust span { margin-left: .4rem; font-weight: 400; color: var(--nu-muted); }
 [role="tabpanel"] > .trust:first-child { margin-top: 0; }
-.approved { margin: .6rem 0 0; font-size: var(--text-label); color: var(--nu-muted); }
-.approved .hash { font-size: var(--text-label); color: var(--nu-fg); overflow-wrap: anywhere; }
-.approved .state.ok { color: var(--nu-success); }
-.approved .state.bad { color: var(--nu-danger); font-weight: 600; }
+.approved, .onchain { margin: .6rem 0 0; font-size: var(--text-label); color: var(--nu-muted); }
+.onchain p { margin: 0; }
+.approved .hash, .onchain .hash, .onchain .script { font-size: var(--text-label); color: var(--nu-fg); overflow-wrap: anywhere; white-space: pre-wrap; }
+.approved .state.ok, .onchain .state.ok { color: var(--nu-success); }
+.approved .state.bad, .onchain .state.bad { color: var(--nu-danger); font-weight: 600; }

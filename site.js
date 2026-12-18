@@ -27,30 +27,45 @@ for (const btn of document.querySelectorAll('.copy')) {
     setTimeout(() => { btn.textContent = 'Copy'; }, 1500);
   });
 }
-// Approved installer digests, read live from the installer registry on a public node, compared with the file served.
+// What the verified commands run, read live from the public algod RPC only (no other endpoint): the gate's
+// install.sh / install.ps1 boxes, and the installer registry's approved digests for the registry check.
 const install = document.getElementById('install');
-const { algod, registry, site } = install.dataset;
+const { algod, gate, registry } = install.dataset;
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
-const json = async (url) => { const r = await fetch(url, { cache: 'no-store' }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); };
-const approvals = {};
-const approved = (file) => (approvals[file] ??= Promise.all([
-  json(`${algod}/v2/applications/${registry}/box?name=str:${file}`),
-  fetch(`${site}/${file}`, { cache: 'no-store' }).then((r) => r.ok ? r.arrayBuffer() : Promise.reject(new Error(`HTTP ${r.status}`)))
-    .then((b) => crypto.subtle.digest('SHA-256', b)).then(hex),
-]).then(([box, served]) => {
-  const digest = atob(box.value);
-  if (!/^[0-9a-f]{64}$/.test(digest)) throw new Error('no approved digest');
-  return { digest, round: box.round, served };
-}));
+const reads = {};
+const box = (app, name) => (reads[`${app}/${name}`] ??= fetch(`${algod}/v2/applications/${app}/box?name=str:${name}`, { cache: 'no-store' })
+  .then(async (r) => {
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const b = await r.json();
+    return { bytes: Uint8Array.from(atob(b.value), (c) => c.charCodeAt(0)), round: b.round };
+  }));
+const failed = (state) => (e) => { state.className = 'state bad'; state.textContent = `could not read it from ${new URL(algod).host}: ${e.message}`; };
+if (/^[0-9]+$/.test(gate || '')) {
+  for (const el of document.querySelectorAll('.onchain[data-box]')) {
+    el.hidden = false;
+    const state = el.querySelector('.state');
+    box(gate, el.dataset.box).then(async (b) => {
+      if (!b) { state.className = 'state bad'; state.textContent = 'not set yet: the verified command runs nothing until the admins vote the scripts in'; return; }
+      el.querySelector('.hash').textContent = `sha256 ${hex(await crypto.subtle.digest('SHA-256', b.bytes))}`;
+      // goal prints str: (and the command runs it) only for one line of printable ASCII.
+      const printable = b.bytes.every((c) => c >= 0x20 && c < 0x7f);
+      el.querySelector('.script').textContent = new TextDecoder().decode(b.bytes);
+      state.className = `state ${printable ? 'ok' : 'bad'}`;
+      state.textContent = printable ? `round ${b.round}, ${b.bytes.length} bytes` : `round ${b.round}: not printable, goal shows it as b64: and the command runs nothing`;
+    }, failed(state));
+  }
+}
 if (/^[0-9]+$/.test(registry || '')) {
   for (const el of document.querySelectorAll('.approved[data-file]')) {
     el.hidden = false;
     const state = el.querySelector('.state');
-    approved(el.dataset.file).then(({ digest, round, served }) => {
+    box(registry, el.dataset.file).then((b) => {
+      const digest = b && new TextDecoder().decode(b.bytes);
+      if (!digest || !/^[0-9a-f]{64}$/.test(digest)) throw new Error('no approved digest');
       el.querySelector('.hash').textContent = digest;
-      const ok = served === digest;
-      state.className = `state ${ok ? 'ok' : 'bad'}`;
-      state.textContent = ok ? `round ${round}, matches the file nup.run serves` : `round ${round}, DIFFERS from the file nup.run serves (${served.slice(0, 12)}…): do not run the quick install`;
-    }, (e) => { state.className = 'state bad'; state.textContent = `could not read it from ${new URL(algod).host}: ${e.message}`; });
+      state.className = 'state ok';
+      state.textContent = `round ${b.round}; the registry check compares it with the file it downloads`;
+    }, failed(state));
   }
 }

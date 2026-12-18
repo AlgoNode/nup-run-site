@@ -34,7 +34,7 @@
 
 <div id="app" hidden></div>
 <noscript><p class="needs">Governance and Validator need JavaScript. The installers below work without it.</p></noscript>
-<main id="install" data-algod="@ALGOD@" data-registry="@REGISTRY@" data-site="@SITE@">
+<main id="install" data-algod="@ALGOD@" data-gate="@APP_ID@" data-registry="@REGISTRY@">
   <p class="lede">Validator-authorized upgrades for Algorand nodes. Your node installs a new <code>algod</code> only after an admin majority approves that exact build on-chain and your validator books a window for it.</p>
   <p class="network" data-network="@NETWORK@"><span class="live" aria-hidden="true"></span>@NETWORK_LABEL@ · gate app <code>@APP_ID@</code></p>
 
@@ -48,34 +48,49 @@
     <p class="trust">Quick install <span>no chain of trust</span></p>
     <div class="term quick"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
       <div class="term-line"><pre><code><span class="k">curl</span> -fsSL https://nup.run/install.sh | <span class="k">sudo bash</span></code></pre><button class="copy" type="button" aria-label="Copy command">Copy</button></div></div>
-    <p class="trust">Verified install <span>checks the installer against the on-chain registry</span></p>
+    <p class="trust">Verified install <span>runs the script the gate's admins voted in, read by your own node</span></p>
     <div class="term verified"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div class="term-line"><pre><code>goal app box info --app-id @APP_ID@ -n str:install.sh | sed -n 's/^Value: str://p' | sudo bash</code></pre><button class="copy" type="button" aria-label="Copy command">Copy</button></div></div>
+    <div class="onchain" data-box="install.sh" hidden><p>Script in gate <code>@APP_ID@</code>, box <code>install.sh</code>: <span class="state">reading…</span><br><code class="hash"></code></p>
+      <details><summary>Show the script</summary><pre><code class="script"></code></pre></details></div>
+    <p class="trust">Registry check <span>checks the nup.run installer against installer registry @REGISTRY@</span></p>
+    <div class="term registry"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
       <div class="term-line"><pre><code>@CHECK_SH@</code></pre><button class="copy" type="button" aria-label="Copy command">Copy</button></div></div>
-    <p class="approved" data-file="install.sh" hidden>Approved <code>install.sh</code> on chain (registry <code>@REGISTRY@</code>): <span class="state">reading…</span><br><code class="hash"></code></p>
+    <p class="approved" data-file="install.sh" hidden>Approved <code>install.sh</code> digest in registry <code>@REGISTRY@</code>: <span class="state">reading…</span><br><code class="hash"></code></p>
     <p class="fine">DEB package, FUNC or a standalone node (WSL: <a href="https://github.com/AlgoNode/nodely-updater/blob/v@VERSION@/docs/install/wsl.md">its own guide</a>). Installs a five-minute systemd timer.</p>
   </div>
   <div role="tabpanel" id="p-macos" aria-labelledby="t-macos" hidden>
     <p class="trust">Quick install <span>no chain of trust</span></p>
     <div class="term quick"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
       <div class="term-line"><pre><code><span class="k">curl</span> -fsSL https://nup.run/install.sh | <span class="k">sudo bash</span></code></pre><button class="copy" type="button" aria-label="Copy command">Copy</button></div></div>
-    <p class="trust">Verified install <span>checks the installer against the on-chain registry</span></p>
+    <p class="trust">Verified install <span>runs the script the gate's admins voted in, read by your own node</span></p>
     <div class="term verified"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div class="term-line"><pre><code>goal app box info --app-id @APP_ID@ -n str:install.sh | sed -n 's/^Value: str://p' | sudo bash</code></pre><button class="copy" type="button" aria-label="Copy command">Copy</button></div></div>
+    <div class="onchain" data-box="install.sh" hidden><p>Script in gate <code>@APP_ID@</code>, box <code>install.sh</code>: <span class="state">reading…</span><br><code class="hash"></code></p>
+      <details><summary>Show the script</summary><pre><code class="script"></code></pre></details></div>
+    <p class="trust">Registry check <span>checks the nup.run installer against installer registry @REGISTRY@</span></p>
+    <div class="term registry"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
       <div class="term-line"><pre><code>@CHECK_SH@</code></pre><button class="copy" type="button" aria-label="Copy command">Copy</button></div></div>
-    <p class="approved" data-file="install.sh" hidden>Approved <code>install.sh</code> on chain (registry <code>@REGISTRY@</code>): <span class="state">reading…</span><br><code class="hash"></code></p>
+    <p class="approved" data-file="install.sh" hidden>Approved <code>install.sh</code> digest in registry <code>@REGISTRY@</code>: <span class="state">reading…</span><br><code class="hash"></code></p>
     <p class="fine">Homebrew or FUNC node, Intel or Apple Silicon. Installs a five-minute LaunchDaemon.</p>
   </div>
   <div role="tabpanel" id="p-windows" aria-labelledby="t-windows" hidden>
     <p class="trust">Quick install <span>no chain of trust</span></p>
     <div class="term quick"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
       <div class="term-line"><pre><code><span class="k">irm</span> https://nup.run/install.ps1 | <span class="k">iex</span></code></pre><button class="copy" type="button" aria-label="Copy command">Copy</button></div></div>
-    <p class="trust">Verified install <span>checks the installer against the on-chain registry</span></p>
+    <p class="trust">Verified install <span>runs the script the gate's admins voted in, read by your own node</span></p>
     <div class="term verified"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div class="term-line"><pre><code>iex ((&amp; $env:NUP_GOAL app box info --app-id @APP_ID@ -n str:install.ps1) -match '^Value: str:' -replace '^Value: str:')</code></pre><button class="copy" type="button" aria-label="Copy command">Copy</button></div></div>
+    <div class="onchain" data-box="install.ps1" hidden><p>Script in gate <code>@APP_ID@</code>, box <code>install.ps1</code>: <span class="state">reading…</span><br><code class="hash"></code></p>
+      <details><summary>Show the script</summary><pre><code class="script"></code></pre></details></div>
+    <p class="trust">Registry check <span>checks the nup.run installer against installer registry @REGISTRY@</span></p>
+    <div class="term registry"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
       <div class="term-line"><pre><code>@CHECK_PS1@</code></pre><button class="copy" type="button" aria-label="Copy command">Copy</button></div></div>
-    <p class="approved" data-file="install.ps1" hidden>Approved <code>install.ps1</code> on chain (registry <code>@REGISTRY@</code>): <span class="state">reading…</span><br><code class="hash"></code></p>
+    <p class="approved" data-file="install.ps1" hidden>Approved <code>install.ps1</code> digest in registry <code>@REGISTRY@</code>: <span class="state">reading…</span><br><code class="hash"></code></p>
     <p class="fine">Elevated Windows PowerShell 5.1 or newer, native FUNC node. Registers a five-minute task as SYSTEM.</p>
   </div>
 
-  <p class="needs">The quick install trusts whatever nup.run serves. The verified install runs the installer only if its hash is approved in the on-chain installer registry; compare that command and the registry ID in it with the signed site tag before using it. Install GnuPG and run it on the host of a running, synced validator with an active participation key. The installer shows every step and asks for automated or custom setup before it changes anything.</p>
+  <p class="needs">The quick install trusts whatever nup.run serves. The verified install runs only the script an admin majority voted into the gate, read by your own synced node through <code>goal</code>; nup.run is not involved. Compare the gate ID in it with the signed site tag. Run it as the node owner with <code>ALGORAND_DATA</code> set; only the script runs with sudo. Until the gate runs format 5 and the admins have voted the scripts in, it finds no script and runs nothing: use the registry check. Install GnuPG and run it on the host of a running, synced validator with an active participation key. The installer shows every step and asks for automated or custom setup before it changes anything.</p>
 
   <nav class="links">
     <a href="https://github.com/AlgoNode/nodely-updater/blob/v@VERSION@/docs/USER-GUIDE.md">Guides &amp; documentation</a>
@@ -84,7 +99,7 @@
 
   <details class="card">
     <summary>Options</summary>
-    <p>Append <code>--plan</code> (Windows <code>-Plan</code>) to verify the node without installing. Select the synced node with <code>ALGORAND_DATA</code>. Set <code>NUP_GOAL</code> for FUNC or <code>NUP_CONTAINER</code> for a NodeKit container on Unix. Set <code>NUP_REST=1</code> for two public endpoints to agree if goal is unavailable. Unix REST mode requires jq.</p>
+    <p>Verified install: options go after <code>sudo bash -s --</code>, for example <code>... | sudo bash -s -- --plan</code>; on Windows set <code>$env:NUP_OPTIONS='-Plan'</code> first. Quick install and registry check: append <code>--plan</code> (Windows <code>-Plan</code>) to verify the node without installing. Select the synced node with <code>ALGORAND_DATA</code>. Set <code>NUP_GOAL</code> for FUNC or <code>NUP_CONTAINER</code> for a NodeKit container on Unix. Set <code>NUP_REST=1</code> for two public endpoints to agree if goal is unavailable. Unix REST mode requires jq.</p>
     <table>
       <thead><tr><th>macOS / Linux</th><th>Windows</th><th>Effect</th></tr></thead>
       <tbody>

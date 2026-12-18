@@ -337,6 +337,9 @@ export async function build(a: Action, sender: string): Promise<Review> {
           ? 1
           : 20
   const fee = mult * Number(sp.minFee)
+  // A gate program above 8,192 bytes (format 5) refuses a call with no box reference: `read budget exceeded`. Any
+  // name works and the box need not exist; the CLI adds `--box str:install.sh` (GOVERNANCE.md "Voting").
+  if (!boxes.length) boxes.push(utf8('install.sh'))
   // A binary-only proposal references up to 9 boxes: one access list, as `goal app method --access` writes it.
   const txn = call({ method: a.method, args, sender, boxes, fee, access: boxes.length > 8 }, sp)
   txns.push(txn)

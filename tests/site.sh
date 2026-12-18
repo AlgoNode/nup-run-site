@@ -39,9 +39,10 @@ for env in networks/*.env; do
         done < <(grep -oE "nodely-updater/blob/$tag/[^\"]+" "$site/index.html" | cut -d/ -f4-)
         grep -Fq "<b>install.sh</b>$(sha256sum "$site/install.sh" | cut -d' ' -f1)" "$site/index.html" || fail 'ticker lacks the install.sh digest'
         # The plain pipe of the dispatcher into a shell appears only as the quick card of each tab: three quick
-        # cards (Linux, macOS, Windows) each hold exactly that pipe, three verified cards hold the registry check,
+        # cards (Linux, macOS, Windows) each hold exactly that pipe, three verified cards hold exactly the gate-box
+        # command (goal reads the gate's install.sh / install.ps1 box; nothing from nup.run), three cards the registry check,
         # and no other page, script or bundle offers a plain pipe (tags stripped, so <span> markup can't hide one).
-        python3 - "$site" <<'PY' || fail "$name install cards"
+        python3 - "$site" "$APP_ID" <<'PY' || fail "$name install cards"
 import html, pathlib, re, sys
 site = pathlib.Path(sys.argv[1])
 plain = re.compile(r"(curl|wget)[^|\n]{0,80}/install\.sh[^|\n]{0,20}\|\s*(sudo\s+)?(ba)?sh"
@@ -50,13 +51,18 @@ text = lambda s: html.unescape(re.sub(r"<[^>]+>", "", s))
 bad = []
 for name in ("index.html", "nup-local.html"):
   page = (site / name).read_text()
-  cards = re.findall(r'<div class="term (quick|verified)">.*?<code>(.*?)</code>', page, re.S)
+  cards = re.findall(r'<div class="term (quick|verified|registry)">.*?<code>(.*?)</code>', page, re.S)
   quick = [text(c) for k, c in cards if k == "quick"]
   verified = [text(c) for k, c in cards if k == "verified"]
+  registry = [text(c) for k, c in cards if k == "registry"]
+  app = sys.argv[2]
+  gate = [f"goal app box info --app-id {app} -n str:install.sh | sed -n 's/^Value: str://p' | sudo bash"] * 2 + [
+      f"iex ((& $env:NUP_GOAL app box info --app-id {app} -n str:install.ps1) -match '^Value: str:' -replace '^Value: str:')"]
+  if verified != gate: bad.append(f"{name}: verified cards {verified!r}")
   want = ["curl -fsSL https://nup.run/install.sh | sudo bash"] * 2 + ["irm https://nup.run/install.ps1 | iex"]
   if quick != want: bad.append(f"{name}: quick cards {quick!r}")
-  if len(verified) != 3 or any(plain.search(v) or "box?name=str:install." not in v for v in verified):
-      bad.append(f"{name}: {len(verified)} verified cards, or one without the registry check")
+  if len(registry) != 3 or any(plain.search(v) or "box?name=str:install." not in v for v in registry):
+      bad.append(f"{name}: {len(registry)} registry cards, or one without the registry check")
   rest = re.sub(r'<div class="term quick">.*?</code>', "", page, flags=re.S)
   if plain.search(text(rest)): bad.append(f"{name} has a plain pipe outside the quick cards")
 for f in site.rglob("*"):
@@ -64,6 +70,10 @@ for f in site.rglob("*"):
         bad.append(f"{f.relative_to(site)} offers a plain pipe")
 print("\n".join(bad), file=sys.stderr); sys.exit(1 if bad else 0)
 PY
+        # Permissionless: the page script reads only the algod RPC (gate and registry boxes), never a nup.run file.
+        calls=$(grep -oE 'fetch\([^,)]*' "$site/site.js" | sort -u)
+        [[ $calls == 'fetch(`${algod}/v2/applications/${app}/box?name=str:${name}`' ]] || fail "$name site.js fetches [$calls], not only algod boxes"
+        for file in install.sh install.ps1; do grep -q "data-box=\"$file\"" "$site/index.html" || fail "$name page does not show the gate's $file"; done
         grep -Fq "box?name=str:install.sh" "$site/index.html" || fail "$name page lacks the verified Unix bootstrap"
         grep -Fq "box?name=str:install.ps1" "$site/index.html" || fail "$name page lacks the verified Windows bootstrap"
         # The Options table offers exactly the Windows options the dispatcher forwards, each with its Unix form.
@@ -94,7 +104,7 @@ PY
         echo "PASS site: $name app shell, worker exclusions, local copy and CSP"
         # Each tab shows the installer digest the registry approves, read in the browser from the public node.
         if [[ -n ${INSTALLER_APP_ID:-} ]]; then
-            grep -Fq "data-algod=\"$ALGOD\" data-registry=\"$INSTALLER_APP_ID\"" "$site/index.html" || fail "$name page lacks the registry source"
+            grep -Fq "data-algod=\"$ALGOD\" data-gate=\"$APP_ID\" data-registry=\"$INSTALLER_APP_ID\"" "$site/index.html" || fail "$name page lacks the gate and registry source"
             grep -Eq "Content-Security-Policy: .*connect-src[^;]* $ALGOD( |;)" "$site/_headers" || fail "$name CSP blocks $ALGOD"
             chrome=$(command -v google-chrome || command -v chromium || command -v chromium-browser || true)
             if [[ -n $chrome ]]; then
@@ -109,6 +119,17 @@ PY
                     [[ $got == "$want" ]] || fail "$name page shows [$got] for $file, registry approves $want"
                 done
                 echo "PASS site: $name page shows the registry-approved installer digests read from $ALGOD"
+                # The gate's script boxes: shown with their digest when set, "not set yet" while absent.
+                for file in install.sh install.ps1; do
+                    shown=$(grep -oE "data-box=\"$file\"[^>]*>.*</p>" <<< "$dom") || fail "$name page lacks the $file gate box"
+                    if value=$(curl -qfsS "$ALGOD/v2/applications/$APP_ID/box?name=str:$file" 2>/dev/null); then
+                        want=$(python3 -c 'import base64,hashlib,json,sys; print(hashlib.sha256(base64.b64decode(json.load(sys.stdin)["value"])).hexdigest())' <<< "$value")
+                        grep -Fq "sha256 $want" <<< "$shown" || fail "$name page shows another $file than gate $APP_ID holds"
+                    else
+                        grep -Fq 'not set yet' <<< "$shown" || fail "$name page does not say the $file box is not set"
+                    fi
+                done
+                echo "PASS site: $name page shows the gate's script boxes read from $ALGOD"
             else
                 echo "SKIP site: no Chrome for the live digest check"
             fi

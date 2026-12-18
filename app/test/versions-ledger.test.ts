@@ -57,7 +57,8 @@ async function appCall(who: algosdk.Account, name: string, args: algosdk.ABIValu
       m.getSelector(),
       ...m.args.map((a, i) => (a.type as algosdk.ABIType).encode(args[i] as algosdk.ABIValue)),
     ],
-    boxes: boxes.map((name) => ({ appIndex: 0, name })),
+    // Format 5 (above 8,192 bytes) needs at least one box reference on every call, as goal's `--box str:install.sh`.
+    boxes: (boxes.length ? boxes : [new TextEncoder().encode('install.sh')]).map((name) => ({ appIndex: 0, name })),
   })
 }
 // Bundles with flags 0 and one platform bit per digest, signed here (not through the app's builder) so the read path
