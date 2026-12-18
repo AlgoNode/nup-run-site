@@ -1,11 +1,11 @@
-// The shared transaction layer against the live testnet gate: a seat's withdrawVote simulates with an empty
+// The shared transaction layer against the live mainnet gate 3814814814: a seat's withdrawVote simulates with an empty
 // signature (no keys needed), governance signing and export are refused, and unknown methods are refused.
 import { expect, test } from 'bun:test'
 import algosdk from 'algosdk'
 import { setSession } from '../src/session'
 import { call, exportUnsigned, method, signWithWallet, simulate, submit, suggested } from '../src/tx'
 
-const seat0 = 'COOP4HTKFJZCEZBDXCTCQBVIGOQXLBPNMBASVT3MYUCSDRZVYRVHFR6P2E'
+const seat0 = 'HEHACPBR64ZWDSQ2WJKJEVNHOLRGDPNUZPZ5KXJRGGL7C4OVDIYJ7MLSJ4'
 const live = process.env.NUP_LIVE === '1'
 
 test('methods come from the release ARC-56', () => {
@@ -19,7 +19,7 @@ test('governance cannot be exported, signed or broadcast', async () => {
     minFee: 1000n,
     firstValid: 1n,
     lastValid: 1000n,
-    genesisID: 'testnet-v1.0',
+    genesisID: 'mainnet-v1.0',
     genesisHash: new Uint8Array(32),
     flatFee: true,
   }
@@ -30,7 +30,7 @@ test('governance cannot be exported, signed or broadcast', async () => {
   await expect(submit([file])).rejects.toThrow('read-only')
 })
 
-test.skipIf(!live)('a seat withdrawVote simulates on the testnet gate', async () => {
+test.skipIf(!live)('a seat withdrawVote simulates on the mainnet gate', async () => {
   const sp = await suggested()
   const r = await simulate([call({ method: 'withdrawVote', args: [1n], sender: seat0 }, sp)])
   expect(r.failure ?? '').not.toContain('signature')
@@ -38,9 +38,14 @@ test.skipIf(!live)('a seat withdrawVote simulates on the testnet gate', async ()
 
 test('ARC-28 event selectors hash the signature without a return type', async () => {
   const { decodeEvent } = await import('../src/tx')
-  // The compiled gate logs 0x0446ba9d for GrowthReserveChanged(uint64,uint64).
-  const log = Uint8Array.from([0x04, 0x46, 0xba, 0x9d, ...new Uint8Array(7), 1, ...new Uint8Array(7), 5])
-  expect(decodeEvent(log)?.name).toBe('GrowthReserveChanged')
+  // The compiled gate (NodeUp 0.5.14 contract/approval.teal) logs 0xe9506e0a for
+  // PolicyChanged(uint64,uint64,uint64,uint64,uint64,uint64) and 0x97e0681b for
+  // BootstrapChanged(uint64,byte[32],byte[32],byte[64]).
+  const word = (v: number) => [...new Uint8Array(7), v]
+  const policy = Uint8Array.from([0xe9, 0x50, 0x6e, 0x0a, ...[1, 15, 20, 100, 5, 200].flatMap(word)])
+  expect(decodeEvent(policy)?.name).toBe('PolicyChanged')
+  const bootstrap = Uint8Array.from([0x97, 0xe0, 0x68, 0x1b, ...word(2), ...new Uint8Array(128)])
+  expect(decodeEvent(bootstrap)?.name).toBe('BootstrapChanged')
 })
 
 test('wallet signs only the connected sender and must return the exact transaction reviewed', async () => {

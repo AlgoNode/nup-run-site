@@ -1,20 +1,22 @@
 // The operator's ask for the Validator panel: "approve/schedule upgrade, cancel". Here: the booking group the SPA
-// builds from chain state is byte-identical to what `updater.sh booking-request` (NodeUp 0.5.11) wrote for the same
+// builds from chain state is byte-identical to what `updater.sh booking-request` (NodeUp 0.5.14) wrote for the same
 // node, release, expiry and window. The fixtures were captured on a private dev-mode ledger running the release's
 // gate, delegation registry and Réti test registry (tests/delegation-registry.sh with TEST_UNSIGNED_BOOKING=1): the
 // CLI's unsigned file next to every app and box it read. goal adds a random 8-byte note to each transaction; the
 // test passes the CLI's notes in, so every other byte (fields, fee, references, access-list order, group ID) must
-// match. Recaptured for 0.5.11 (format 3 gate: calendar markers, marker rent) with a dump hook in a scratch copy of
-// the release's tests/unsigned-booking.sh, called just before the CLI's file is signed (B121); `level` is the first
-// set-level opt-in of the same suite. The private ledger ran in its own PID namespace (the updater refuses to run
-// next to another algod).
+// match. Recaptured for 0.5.14 (format 5 gate: 56-byte receipts, 4 extra pages; its suite books with --expiry 8000,
+// since format 4 refuses a manual booking that may expire before its window) with a dump hook in a scratch copy of
+// the release's tests/unsigned-booking.sh, called just before the CLI's file is signed (fixture_dump in
+// test/ledger/capture.sh; first done for 0.5.11 in B121); `level` is the first set-level opt-in of the same suite.
+// state.json holds every box of the gate, delegation registry and Réti test registry at that moment. The private
+// ledger ran in its own PID namespace (the updater refuses to run next to another algod).
 import { expect, test } from 'bun:test'
 import algosdk from 'algosdk'
-import { b64, utf8 } from '../src/chain'
+import { b64, itob, utf8 } from '../src/chain'
 import { cfg } from '../src/config'
 import { earlyKey, releaseKey } from '../src/contract'
 import { exportUnsigned, splitFile } from '../src/tx'
-import { bookingGroup, bookingInput, cancelGroup, cancelInput, Refusal } from '../src/validator/build'
+import { bookingGroup, bookingInput, cancelGroup, cancelInput, Refusal, stale } from '../src/validator/build'
 import { type Chain, findNodes, readChain } from '../src/validator/find'
 import { decodePermit, markerKey, markerKeys, permitDeposit } from '../src/validator/layout'
 import { levelGroup } from '../src/validator/level'
@@ -74,7 +76,8 @@ async function build(kind: string, query: string, requested: bigint) {
   if (!node) throw new Error(`no node for ${query}`)
   const release = chain.releases.find((r) => Buffer.from(r.target).toString('hex') === env.target)
   if (!release) throw new Error('release not found')
-  const input = bookingInput(chain, node, { release, expiry: 800, requested }, f.minFee)
+  // The release suite's --expiry 8000.
+  const input = bookingInput(chain, node, { release, expiry: 8000, requested }, f.minFee)
   const notes = f.notes as Uint8Array[]
   const previous = cfg.appId
   try {
@@ -89,9 +92,9 @@ test('native first booking matches the CLI file byte for byte (no deposit after 
   const { f, node, input, file } = await build('native', env.owner as string, 0n)
   expect(node.scopeOk).toBe(true)
   // The release's suite opts in with set-level first, which pays the level record, permit, receipt and marker
-  // (2500+400·(33+233) + 2500+400·(34+16) + 22,100 = 153,500); the receipt stays, so the first manual booking pays
-  // nothing.
-  expect(permitDeposit('native', 1)).toBe(153_500)
+  // (2500+400·(33+233) + 2500+400·(34+56) + 22,100 = 169,500; format 4's 56-byte receipt adds 16,000); the receipt
+  // stays, so the first manual booking pays nothing.
+  expect(permitDeposit('native', 1)).toBe(169_500)
   expect(node.level?.level).toBe(1) // set-level --level critical
   expect(input.deposit).toBe(0)
   expect(input.mode).toBe(0)
@@ -104,12 +107,12 @@ test('priority replacement reuses the permit (no deposit) and matches the CLI fi
   expect(Buffer.from(file).toString('hex')).toBe(Buffer.from(f.cli).toString('hex'))
 })
 
-test('Réti first booking matches the CLI file (157,100 deposit, bookReti, registry resources, marker)', async () => {
+test('Réti first booking matches the CLI file (173,100 deposit, bookReti, registry resources, marker)', async () => {
   const { f, node, input, file } = await build('reti', '1', 0n)
   expect(node.reti?.node).toBe(1)
   expect(node.reti?.owner).toBe(env.owner as string)
-  // The CLI's display: "Permit deposit 157100 microAlgos" = 2500+400·(17+289) + 2500+400·(18+16) + 16,100.
-  expect(input.deposit).toBe(157_100)
+  // The CLI's display: "Permit deposit 173100 microAlgos" = 2500+400·(17+289) + 2500+400·(18+56) + 16,100.
+  expect(input.deposit).toBe(173_100)
   expect(input.deposit).toBe(permitDeposit('reti', 1))
   expect(Buffer.from(file).toString('hex')).toBe(Buffer.from(f.cli).toString('hex'))
 })
@@ -184,13 +187,22 @@ test('cancel: B with grants, a member alone with empty grants, Réti owner with 
   expect(Array.from(grantsArg)).toEqual([0, 0])
   // The 3,200-byte calendar needs four 1,024-byte box quotas.
   expect(byOwner.applicationCall?.access.filter((r) => r.box).length).toBeGreaterThanOrEqual(4)
-  // The fixture was captured before the Réti booking confirmed: give the node the permit it then held.
+  // The fixture was captured before the Réti booking confirmed: give the node a live permit for the approved release
+  // (this cycle, kind 0, expiry 8000, a window ending after the fixture's time), so the gate checks who cancels.
   const found = (await findNodes(f.src, chain, '1'))[0]
   if (!found?.reti) throw new Error('Réti node missing')
-  const bytes = new Uint8Array(288)
-  bytes.set(found.reti.slots, 168)
-  bytes.set(found.grants[0]?.id as Uint8Array, 256)
+  const release = chain.releases[0]
+  if (!release) throw new Error('no release')
+  const bytes = new Uint8Array(289)
+  bytes.set(release.target, 0)
+  bytes.set(release.approvalId, 32)
+  bytes.set(itob(8000), 96)
+  bytes.set(itob(chain.gate.cycle), 104)
+  bytes.set(itob(chain.gate.time + 3600), 153)
+  bytes.set(found.reti.slots, 169)
+  bytes.set(found.grants[0]?.id as Uint8Array, 257)
   const reti = { ...found, permit: decodePermit(bytes, true) }
+  expect(stale(chain, reti.permit as NonNullable<typeof reti.permit>)).toBe(false)
   const owner = cancelGroup(cancelInput(chain, reti, env.owner as string, 1000), f.sp)[0] as algosdk.Transaction
   expect(owner.applicationCall?.appArgs[0]).toEqual(
     algosdk.ABIMethod.fromSignature('cancelReti(uint64,uint64,byte[24],byte[32])void').getSelector(),
@@ -199,6 +211,14 @@ test('cancel: B with grants, a member alone with empty grants, Réti owner with 
   expect(owner.fee).toBe(2000n)
   const byDelegate = cancelGroup(cancelInput(chain, reti, `${reti.permit?.delegate}`, 1000), f.sp)[0]
   expect(byDelegate?.fee).toBe(4000n)
+  // Format 4: a stale booking (here one of an earlier pause cycle) anyone may cancel; the gate then checks no grant and
+  // calls no registry, so the call names neither registry and pays no inner fee.
+  const old = { ...reti, permit: { ...(reti.permit as NonNullable<typeof reti.permit>), cycle: chain.gate.cycle + 2n } }
+  const anyone = cancelInput(chain, old, env.pool as string, 1000)
+  expect(anyone.stale).toBe(true)
+  const swept = cancelGroup(anyone, f.sp)[0] as algosdk.Transaction
+  expect(swept.fee).toBe(1000n)
+  expect(swept.applicationCall?.access.some((r) => r.appIndex !== undefined)).toBe(false)
 })
 
 test('ARC-28 event selectors hash the bare signature (GateOpened = 0x157fb99b, as the gate TEAL emits)', async () => {
@@ -208,31 +228,46 @@ test('ARC-28 event selectors hash the bare signature (GateOpened = 0x157fb99b, a
   expect(decodeEvent(log)?.name).toBe('GateOpened')
 })
 
-// Live, read-only (NUP_LIVE=1): testnet gate 781261064 with registry 781261050. Its two grants are found and their
-// scope verified; B's cancel simulates (GateCancelled); a booking simulates up to the gate's release check, since
-// the testnet gate has no approved release yet. Nothing is submitted.
+// Live, read-only (NUP_LIVE=1): the build's gate (mainnet 3814814814) and its delegation registry. Their grants are
+// found and their scope verified; B's cancel simulates (GateCancelled); a booking of an unknown release simulates up
+// to the gate's release check. Nothing is submitted. Until a node grants to the gate there is nothing to find.
 test.skipIf(process.env.NUP_LIVE !== '1')(
-  'testnet: find the registry grants, simulate B cancel and a booking',
+  'live gate: find the registry grants, simulate B cancel and a booking',
   async () => {
     const { liveSource } = await import('../src/validator/source')
     const tx = await import('../src/tx')
     const src = liveSource()
-    const chain = await readChain(src, 781362887)
+    const chain = await readChain(src, Number(cfg.appId))
+    expect(chain.gate.program.kind).toBe('current')
     expect(chain.gate.registryPinned).toBe('current')
     expect(chain.gate.tiers).toBe(true)
-    // Gate 781362887 (0.5.8) and its registry are new: until a testnet node grants to it there is nothing to book.
+    // Format 5: 8,551 + 4 program bytes, 363 above 8,192.
+    expect(chain.gate.excess).toBe(363)
     if (!chain.grants.length) {
-      console.log('testnet registry 781362885 has no grants yet: booking simulation skipped')
+      console.log(`registry ${chain.gate.delegation} has no grants yet: booking simulation skipped`)
       return
     }
     const owner = chain.grants[0]?.owner as string
     const nodes = await findNodes(src, chain, owner)
     expect(nodes.length).toBeGreaterThan(0)
     const node = nodes[0]
-    if (!node?.delegate) throw new Error('no testnet node')
+    if (!node?.delegate) throw new Error('no node')
     expect(node.scopeOk).toBe(true)
     const sp = await tx.suggested()
-    const booked = { ...node, permit: { grants: node.grants.map((g) => g?.id), delegate: node.delegate } as never }
+    // A live (not stale) booking of the approved release, if any, so the gate checks B's grants.
+    const approved = chain.releases.find((r) => !r.early)
+    const permit = {
+      target: approved?.target ?? new Uint8Array(32),
+      approvalId: approved?.approvalId ?? new Uint8Array(32),
+      kind: 0,
+      cycle: chain.gate.cycle,
+      until: BigInt(chain.gate.round + 2000),
+      start: BigInt(chain.gate.time + 3000),
+      end: BigInt(chain.gate.time + 3300),
+      grants: node.grants.map((g) => g?.id),
+      delegate: node.delegate,
+    }
+    const booked = { ...node, permit: permit as never }
     const cancel = await tx.simulate(cancelGroup(cancelInput(chain, booked, node.delegate, Number(sp.minFee)), sp))
     expect(cancel.ok).toBe(true)
     expect(cancel.events.map((e) => e.name)).toEqual(['GateCancelled'])
@@ -262,8 +297,9 @@ test.skipIf(process.env.NUP_LIVE !== '1')(
 
 test('automatic levels pay the exact outstanding deposits and preserve a decline across level changes', async () => {
   for (const [kind, query, total] of [
-    ['native', env.owner as string, 222000],
-    ['reti', '1', 219200],
+    // Level record + permit + 56-byte receipt + markers: 68,500 + 169,500 (native), 62,100 + 173,100 (Réti).
+    ['native', env.owner as string, 238000],
+    ['reti', '1', 235200],
   ] as const) {
     const { chain, node, f } = await build(kind, query, 0n)
     const blank = { ...node, level: null, receipt: null }
@@ -302,8 +338,8 @@ test('automatic levels pay the exact outstanding deposits and preserve a decline
 })
 
 // The first set-level opt-in (B088) is byte-identical to the CLI's group: one payment of the level record, permit,
-// receipt and marker (68,500 + 153,500 = 222,000, the CLI's display) and setLevel with the marker after the calendar.
-test('first set-level opt-in matches the CLI file byte for byte (222,000 deposit, marker reference)', async () => {
+// receipt and marker (68,500 + 169,500 = 238,000, the CLI's display) and setLevel with the marker after the calendar.
+test('first set-level opt-in matches the CLI file byte for byte (238,000 deposit, marker reference)', async () => {
   const f = await fixture('level')
   const chain = await readChain(f.src, Number(env.gate))
   const node = (await findNodes(f.src, chain, env.owner as string)).find((n) => n.delegate === env.delegate)
@@ -315,16 +351,16 @@ test('first set-level opt-in matches the CLI file byte for byte (222,000 deposit
     cfg.appId = Number(env.gate)
     // updater.sh set-level --level critical on linux-amd64-systemd (platform bit 4).
     const r = levelGroup(chain, node, { level: 1, platform: 4 }, f.sp, f.notes as Uint8Array[])
-    expect(r.deposit).toBe(222_000)
+    expect(r.deposit).toBe(238_000)
     expect(Buffer.from(exportUnsigned(r.txns)).toString('hex')).toBe(Buffer.from(f.cli).toString('hex'))
   } finally {
     cfg.appId = previous
   }
 })
 
-// What NodeUp 0.5.8's builder (format 2) sent: no marker references and no marker rent. Against the format 3 gate
-// these groups are not the CLI's, and the gate's deposit check (permitRent with markers) refuses the payment.
-test('format 2 groups no longer match a format 3 gate (marker references and marker rent)', async () => {
+// What NodeUp 0.5.8's builder (format 2) sent: no marker references and no marker rent. Against a format 3 or later
+// gate these groups are not the CLI's, and the gate's deposit check (prepay with markers) refuses the payment.
+test('format 2 groups no longer match a format 5 gate (marker references and marker rent)', async () => {
   const hexOf = (b: Uint8Array) => Buffer.from(b).toString('hex')
   for (const [kind, query, rent] of [
     ['native', env.owner as string, 22_100],
@@ -346,7 +382,8 @@ test('format 2 groups no longer match a format 3 gate (marker references and mar
     } finally {
       cfg.appId = previous
     }
-    expect(permitDeposit(kind, 1) - rent).toBe(kind === 'reti' ? 141_000 : 131_400)
+    // Permit and 56-byte receipt alone (format 4 and later).
+    expect(permitDeposit(kind, 1) - rent).toBe(kind === 'reti' ? 157_000 : 147_400)
   }
 })
 
@@ -360,7 +397,7 @@ test('four- and five-account nodes carry their markers in a resources() call bef
     const members = Array.from({ length: count }, (_, k) => new Uint8Array(32).fill(k + 1))
     const markers = members.map(markerKey)
     const deposit = permitDeposit('native', count)
-    expect(deposit).toBe(5000 + 400 * (66 + 186 + 32 + 32 * count) + 22_100 * count)
+    expect(deposit).toBe(5000 + 400 * (66 + 226 + 32 + 32 * count) + 22_100 * count)
     const txns = bookingGroup({ ...input, members, markers, deposit }, f.sp)
     const boxesOf = (t: algosdk.Transaction | undefined) =>
       (t?.applicationCall?.access ?? []).flatMap((r) => (r.box ? [hexOf(r.box.name)] : []))

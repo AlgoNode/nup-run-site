@@ -107,6 +107,7 @@ describe.skipIf(!run)('governor-votes on a private ledger', () => {
     expect(bySeat.review.txns[0]?.payment?.receiver.toString()).toBe(algosdk.getApplicationAddress(appId).toString())
     expect(bySeat.review.txns[1]?.applicationCall?.boxes.map((x) => Buffer.from(x.name).toString('hex'))).toEqual([
       Buffer.from(contract.proposalKey(m1, 0)).toString('hex'),
+      Buffer.from('install.sh').toString('hex'), // the read-budget reference of a format 5 gate
     ])
     expect(bySeat.review.txns[1]?.fee).toBe(2_000n)
     const e = bySeat.sim.events.find((x) => x.name === 'ReleaseProposed')
@@ -181,6 +182,7 @@ describe.skipIf(!run)('governor-votes on a private ledger', () => {
       Buffer.from(contract.releaseKey(t1)).toString('hex'),
       Buffer.from(contract.holdKey(t1)).toString('hex'),
       Buffer.from(contract.proposalKey(m1, 0)).toString('hex'),
+      Buffer.from('install.sh').toString('hex'), // the read-budget reference of a format 5 gate
     ])
     expect(row(first.review, 'Release bundle')).toBe(
       'version 5.3.0 · flags 0 (no flags) · one vote approves one binary · 0 of 2 digests approved, 2 open',
@@ -191,6 +193,7 @@ describe.skipIf(!run)('governor-votes on a private ledger', () => {
     // CLI parity (tests/governance.sh method_refs): reject references H<target>; its slot is "-" ‖ release ballot.
     expect(rej.review.txns[0]?.applicationCall?.boxes.map((x) => Buffer.from(x.name).toString('hex'))).toEqual([
       Buffer.from(contract.holdKey(t1)).toString('hex'),
+      Buffer.from('install.sh').toString('hex'), // the read-budget reference of a format 5 gate
     ])
     const ballot = b.releaseBallot(seq, t1, m1, 0)
     expect(await global(vKey(4))).toEqual(bytes.concat([bytes.utf8('-'), ballot]))
@@ -226,6 +229,7 @@ describe.skipIf(!run)('governor-votes on a private ledger', () => {
     expect(hold.review.txns[1]?.applicationCall?.boxes.map((x) => Buffer.from(x.name).toString('hex'))).toEqual([
       Buffer.from(contract.holdKey(t2)).toString('hex'),
       Buffer.from(contract.earlyKey(t2)).toString('hex'),
+      Buffer.from('install.sh').toString('hex'), // the read-budget reference of a format 5 gate
     ])
     expect(hold.sim.events.map((e) => e.name)).toEqual(['EarlyBlocked', 'Held'])
     const blocked = await act(s0, { method: 'approveRelease', args: [t2, m2, 2] })
@@ -255,6 +259,7 @@ describe.skipIf(!run)('governor-votes on a private ledger', () => {
     expect(reject.review.txns[0]?.applicationCall?.boxes.map((x) => Buffer.from(x.name).toString('hex'))).toEqual([
       Buffer.from(contract.holdKey(t1)).toString('hex'),
       Buffer.from(contract.holdKey(t2)).toString('hex'),
+      Buffer.from('install.sh').toString('hex'), // the read-budget reference of a format 5 gate
     ])
     expect(row(reject.review, 'Ends your hold')).toContain('ends the hold you placed')
     expect(reject.sim.events.map((e) => e.name)).toEqual(['HoldEnded', 'Rejected'])
@@ -264,6 +269,7 @@ describe.skipIf(!run)('governor-votes on a private ledger', () => {
     const withdraw = await act(s3, { method: 'withdrawVote', args: [] })
     expect(withdraw.review.txns[0]?.applicationCall?.boxes.map((x) => Buffer.from(x.name).toString('hex'))).toEqual([
       Buffer.from(contract.holdKey(t1)).toString('hex'),
+      Buffer.from('install.sh').toString('hex'), // the read-budget reference of a format 5 gate
     ])
     expect(withdraw.review.txns[0]?.fee).toBe(20_000n)
     expect(withdraw.sim.events.map((e) => e.name)).toEqual(['HoldEnded', 'VoteWithdrawn'])
@@ -304,6 +310,7 @@ describe.skipIf(!run)('governor-votes on a private ledger', () => {
     expect(r.review.txns.at(-1)?.applicationCall?.boxes.map((x) => Buffer.from(x.name).toString('hex'))).toEqual([
       Buffer.from(contract.proposalKey(m1, 0)).toString('hex'),
       Buffer.from(contract.earlyKey(t1)).toString('hex'),
+      Buffer.from('install.sh').toString('hex'), // the read-budget reference of a format 5 gate
     ])
     expect(row(r.review, 'Early path')).toContain('already closed for good')
     expect(r.sim.failure).toBeUndefined()
@@ -318,7 +325,7 @@ describe.skipIf(!run)('governor-votes on a private ledger', () => {
       { method: 'hold', args: [t1] },
       { method: 'approveRelease', args: [t1, m1, 0] },
       { method: 'reject', args: [t1, m1, 0] },
-      { method: 'setHoldRounds', args: [1300n] },
+      { method: 'setPolicy', args: [15n, 20n, 10_000n, 500n, 1300n] },
     ])
       expect((await act(attester, a)).sim.failure).toContain('not a current admin')
     const { rolesOf } = await import('../src/gov/roles')

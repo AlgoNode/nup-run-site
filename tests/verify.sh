@@ -18,7 +18,7 @@ cp -r build.sh verify-installers.sh install.sh.in install.ps1.in networks keys "
 cd "$work"
 gpg --armor --export "$key" > site/keys/updater-release.asc
 sed -i "s/B13C12D9898E128C1136B022931AB1B112491E63/$key/g" site/{build,verify-installers}.sh
-sed -i 's/^UPDATER_VERSION=.*/UPDATER_VERSION=9.9.9/' site/networks/testnet.env
+sed -i 's/^UPDATER_VERSION=.*/UPDATER_VERSION=9.9.9/' site/networks/mainnet.env
 mkdir node/lib
 echo 9.9.9 > node/lib/VERSION
 echo '--archive-sha256)' > node/install-linux.sh
@@ -34,7 +34,7 @@ mkdir -p site/.cache/v9.9.9
 git -C node archive --format=tar.gz --prefix=nodely-updater-9.9.9/ v9.9.9 > site/.cache/v9.9.9/nodely-updater-9.9.9.tar.gz
 (cd site/.cache/v9.9.9 && sha256sum -- *.tar.gz > SHA256SUMS && gpg --batch -a -b SHA256SUMS)
 cd site
-./build.sh testnet "$work/out" --installers-only > "$work/expected"
+./build.sh mainnet "$work/out" --installers-only > "$work/expected"
 [[ $(wc -l < "$work/expected") == 2 ]]
 (cd "$work/out" && sha256sum install.sh install.ps1) | cmp "$work/expected" -
 echo 'dirty checkout must be ignored' >> install.sh.in
@@ -44,10 +44,10 @@ for repo in . ../node; do
     git -C "$repo" config core.autocrlf true
     git -C "$repo" config tar.umask 0077
 done
-./verify-installers.sh testnet v9.9.9 ../node v9.9.9 > "$work/actual"
+./verify-installers.sh mainnet v9.9.9 ../node v9.9.9 > "$work/actual"
 cmp "$work/expected" "$work/actual"
 reject() {
-    if ./verify-installers.sh testnet "$1" ../node "$2" > "$work/actual" 2>"$work/error"; then
+    if ./verify-installers.sh mainnet "$1" ../node "$2" > "$work/actual" 2>"$work/error"; then
         echo "accepted $1 / $2" >&2; exit 1
     fi
     [[ ! -s $work/actual ]] || { echo 'printed hashes on failure' >&2; exit 1; }

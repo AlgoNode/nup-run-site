@@ -1,53 +1,54 @@
-// What an ordinary visitor asked for: the current governance status and who governs, decoded from the live testnet
-// gate's state (snapshot taken 2026-12-13 from testnet-api.4160.nodely.dev/v2/applications/781362887 after its upgrade
-// to the NodeUp 0.5.11 format 3 program, txid INTCT2QGNP35P4H6KJ5SXJYRH776G43ADLJ722YAGUF5GRTDP62A, B121).
+// What an ordinary visitor asked for: the current governance status and who governs, decoded from the live mainnet
+// gate's state (snapshot taken 2026-12-18 from mainnet-api.4160.nodely.dev/v2/applications/3814814814 at round
+// 68,009,221, after its setup call: NodeUp 0.5.14 format 5 program on a pre-minted app ID, no votes yet).
 import { expect, test } from 'bun:test'
 import { address, b64 } from '../src/chain'
 import { decodeGlobal, detectProgram, guardian, num } from '../src/contract'
-import gate from './fixtures/testnet-gate-781362887.json'
+import gate from './fixtures/mainnet-gate-3814814814.json'
 
 const params = gate.params as Parameters<typeof decodeGlobal>[0]
 
-test('who governs: the three admin seats and the guardian', () => {
+test('who governs: the five admin seats and the guardian', () => {
   const s = decodeGlobal(params)
   expect(s.seats).toEqual([
-    'COOP4HTKFJZCEZBDXCTCQBVIGOQXLBPNMBASVT3MYUCSDRZVYRVHFR6P2E',
-    'T4ZHQBHBLPMKDBWBOM25WTPUMKWIWDF3ZEEGKXHBFBNJK3PV6UPMZ2TBME',
-    'BHTMW3EABAXY54YOAV7U26WRCXS6HIQBYXMRG2X5ACAM5Q4HS7SAKSVMEE',
+    'HEHACPBR64ZWDSQ2WJKJEVNHOLRGDPNUZPZ5KXJRGGL7C4OVDIYJ7MLSJ4',
+    '2ZIW5AAQLU33QXLJZYRMMFPQPWBYGASPOWKDDW7REOZYTYKUQWGG4IPHCU',
+    'J2AH2HV6WLVKJ4QNRSI3YNFCXV24TPXKXDK5XDEFHMVZ2BVL5BRGJ36KDU',
+    'WEE5J5EVEY57XSXSNM4757VCHDLDIT2Y2KG3YUMCXJ5K6OORDWXR735IJY',
+    'QOT67FBO3RWRMKUDPSLPSLMKMW3NTW2FMKZGKJJKM6ZH3O47S3EDERMZLU',
   ])
-  expect(guardian(s)).toBe('COOP4HTKFJZCEZBDXCTCQBVIGOQXLBPNMBASVT3MYUCSDRZVYRVHFR6P2E')
-  // Seats 0 and 1 keep their ballot for the decided approveUpgrade (the gate clears a ballot only when its seat votes
-  // again): the same ballot hash twice, seat 2 never voted.
-  const ballot = s.ballots[0] as Uint8Array
-  expect(ballot).toHaveLength(32)
-  expect(s.ballots).toEqual([ballot, ballot, null])
+  expect(guardian(s)).toBe('SGF56YJMNS27CXOK5F6WGMPSWCHCVHFD7C423FTXKE6UBXSPTRAJZQFNN4')
+  // No seat has voted yet.
+  expect(s.ballots).toEqual([null, null, null, null, null])
 })
 
 test('current status: open gate, sequence and policy', () => {
   const s = decodeGlobal(params)
   expect(num(s, 'cycle')).toBe(0n)
-  expect(num(s, 'sequence')).toBe(7n)
+  expect(num(s, 'sequence')).toBe(1n)
   expect(num(s, 'ordinaryLimit')).toBe(15n)
   expect(num(s, 'priorityLimit')).toBe(20n)
   expect(num(s, 'smallThreshold')).toBe(10_000n)
   expect(num(s, 'growthReserveBps')).toBe(500n)
+  expect(num(s, 'holdRounds')).toBe(30_900n)
 })
 
 test('release tiers: format, upgrade wait, epoch, early threshold, attester generation, no pending upgrade', () => {
   const s = decodeGlobal(params)
-  expect(num(s, 'format')).toBe(3n)
+  expect(num(s, 'format')).toBe(5n)
   expect(num(s, 'wait')).toBe(900n)
   expect(num(s, 'epoch')).toBe(0n)
   expect(num(s, 'renounced')).toBe(0n)
-  expect(num(s, 'early')).toBe(1n)
-  expect(num(s, 'attesters')).toBe(1n)
+  expect(num(s, 'early')).toBe(0n)
+  expect(num(s, 'attesters')).toBe(0n)
   expect(s.upgrades).toEqual([null, null, null])
 })
 
 test('the gate runs the program NodeUp pins', async () => {
+  // lib/contract-pins.json approval-program of NodeUp 0.5.14.
   expect(await detectProgram(params)).toEqual({
     kind: 'current',
-    hash: 'ad3ccee0a5a68d99423814bce88fd0f989498988d8fa2c3823dcd71ec682464a',
+    hash: 'd0f94056b309b26f91d3bb2b3dff1cc3e85784b0e056ab8732a36de4809c3c89',
   })
 })
 

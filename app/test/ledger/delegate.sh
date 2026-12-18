@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Run only against the disposable dev-mode network created by the pinned NodeUp release.
-# Requires the CLI test dependencies, Bun, util-linux script and a checkout with the v0.5.8 tag.
+# Requires the CLI test dependencies, Bun, util-linux script and a NodeUp checkout with the v0.5.14 tag (format 5 gate).
+# The updater refuses to run next to another algod: run it in its own PID namespace as the current user (algod
+# refuses root), e.g. TMPDIR=<scratch> unshare --map-current-user -pf --mount-proc bash test/ledger/delegate.sh <repo>
 set -euo pipefail
 umask 077
 here=$(cd "$(dirname "$0")" && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 repo=${1:-$here/../../../../nodeup}
-git -C "$repo" archive v0.5.8 | tar -xf - -C "$scratch"
+git -C "$repo" archive v0.5.14 | tar -xf - -C "$scratch"
 cd "$scratch"
 # Use the installer's actual Ed25519 generator in an isolated PTY. Keep the temporary
 # mnemonic in the test network directory only. Discard its QR, never send it to the browser.

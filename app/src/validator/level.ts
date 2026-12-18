@@ -1,6 +1,7 @@
 // Validator opt-in and per-digest decline, built locally from the pinned gate and current grants.
-// Same format 3 group, access list and deposits as NodeUp 0.5.11 lib/booking-request.sh build_level_request: the
-// calendar markers after the calendar box (or in a resources() call for four or five accounts), prepaid with the permit.
+// Same group, access list and deposits as NodeUp 0.5.14 lib/booking-request.sh build_level_request (format 5 gate): the
+// calendar markers after the calendar box (or in a resources() call for four or five accounts), prepaid with the permit
+// and its 56-byte receipt.
 import algosdk from 'algosdk'
 import { concat, equal, fromHex } from '../chain'
 import { calendarKey } from '../contract'

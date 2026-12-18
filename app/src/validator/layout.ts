@@ -194,22 +194,39 @@ export function decodeLevel(v: Uint8Array): LevelRecord | null {
 export interface Receipt {
   start: bigint
   weight: bigint
+  /** Format 4 and later (56 bytes): who paid the permit and receipt rent, and how much a cancel returns to them. */
+  payer: string | null
+  rent: number
 }
-export const decodeReceipt = (v: Uint8Array): Receipt | null =>
-  v.length === 16 ? { start: u64(v, 0), weight: u64(v, 8) } : null
+/** Receipt b ‖ key: start ‖ weight (16 bytes, format 2 and 3), then payer ‖ box rent from format 4 on (56 bytes). */
+export function decodeReceipt(v: Uint8Array): Receipt | null {
+  if (v.length !== 16 && v.length !== 56) return null
+  const long = v.length === 56
+  return {
+    start: u64(v, 0),
+    weight: u64(v, 8),
+    payer: long ? address(v.slice(16, 48)) : null,
+    rent: long ? Number(u64(v, 48)) : 0,
+  }
+}
+
+/** Box rent of a format 4 receipt's permit and receipt (updater.algo.ts prepay), returned on cancel. */
+export const permitRent = (kind: 'native' | 'reti', members: number): number => {
+  const key = kind === 'reti' ? 17 : 33
+  const tail = kind === 'reti' ? 120 : 32 + 32 * members
+  return 5000 + 400 * (2 * key + 226 + tail)
+}
 
 /**
- * Storage deposit of a first booking (updater.algo.ts permitRent): the permit and its receipt b ‖ key, 5,000 + 400 ×
- * (2 × key + 186 + tail) microAlgos, plus the prepaid markers (markerRent), paid while the receipt is absent. Native:
- * key 33, tail delegate + 32 × members (153,500 for one member). Réti: key 17, tail 120 (157,100). Programs before
- * release tiers charged the permit alone, while the permit was absent: 2,500 + 400 × (key + value), value 200 + 32 ×
- * members or 288.
+ * Storage deposit of a first booking (updater.algo.ts prepay, format 4 and later): the permit and its 56-byte receipt
+ * b ‖ key, 5,000 + 400 × (2 × key + 226 + tail) microAlgos (permitRent), plus the prepaid markers (markerRent), paid
+ * while the receipt is absent. Native: key 33, tail delegate + 32 × members (169,500 for one member). Réti: key 17,
+ * tail 120 (173,100). Format 3 charged 16,000 less (a 16-byte receipt). Programs before release tiers charged the
+ * permit alone, while the permit was absent: 2,500 + 400 × (key + value), value 200 + 32 × members or 288.
  */
 export function permitDeposit(kind: 'native' | 'reti', members: number, tiers = true): number {
-  const key = kind === 'reti' ? 17 : 33
   if (!tiers) return kind === 'reti' ? 2500 + 400 * (17 + 288) : 2500 + 400 * (33 + 200 + 32 * members)
-  const tail = kind === 'reti' ? 120 : 32 + 32 * members
-  return 5000 + 400 * (2 * key + 186 + tail) + markerRent(kind, members)
+  return permitRent(kind, members) + markerRent(kind, members)
 }
 
 /** Format 3 prepays one marker per native account (22,100) or one per Réti node (16,100) with the first booking. */

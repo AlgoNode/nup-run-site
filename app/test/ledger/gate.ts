@@ -79,18 +79,23 @@ export async function stageGate(env: LedgerEnv, seats: string[], fund: string[],
   expect(hash).toBe(pins['approval-program'])
   sp = await algod.getTransactionParams().do()
   const types = create.args.map((x) => x.type as algosdk.ABIType)
+  const clear = await compile(algod, join(env.dev, 'contract/clear.teal'))
   const gate = await confirm(
     algosdk.makeApplicationCreateTxnFromObject({
       sender: bankAddr,
       suggestedParams: { ...sp, flatFee: true, fee: 20_000n },
       onComplete: algosdk.OnApplicationComplete.NoOpOC,
       approvalProgram: approval,
-      clearProgram: await compile(algod, join(env.dev, 'contract/clear.teal')),
+      clearProgram: clear,
       numGlobalInts: 17,
       numGlobalByteSlices: 44,
       numLocalInts: 0,
       numLocalByteSlices: 0,
-      extraPages: 3,
+      // Format 3 and 4 fill 3 extra pages; format 5 (8,396 bytes) needs 4, and a box reference for the write
+      // budget of the bytes above 8,192 (any name, as goal's `--box str:install.sh`).
+      extraPages: Math.ceil((approval.length + clear.length) / 2048) - 1,
+      boxes:
+        approval.length + clear.length > 8192 ? [{ appIndex: 0, name: new TextEncoder().encode('install.sh') }] : [],
       foreignApps: [registry],
       appArgs: [
         create.getSelector(),

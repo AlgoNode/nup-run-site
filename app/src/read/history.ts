@@ -185,6 +185,19 @@ export function describe(method: string, args: Value[]): Part[] {
       return [`growth reserve ${Number(n(args[1])) / 100}%`]
     case 'setHoldRounds':
       return [`hold length ${n(args[1]).toLocaleString('en')} rounds`]
+    // Format 4 and later: one vote replaces setSmallPolicy, setGrowthReserve and setHoldRounds.
+    case 'setPolicy':
+      return [
+        `policy: small validators ${n(args[1])} / ${n(args[2])} per hour below ${(Number(n(args[3])) / 10_000).toFixed(4)}% of online stake, growth reserve ${Number(n(args[4])) / 100}%, hold length ${n(args[5]).toLocaleString('en')} rounds`,
+      ]
+    // Format 5: the ballot binds sha256 of each script and the nup-local.html hash, so the line shows those.
+    case 'setBootstrap': {
+      const digest = (v: Value | undefined) => (v instanceof Uint8Array ? hex(sha256(v)).slice(0, 12) : '?')
+      const local = args[3] instanceof Uint8Array ? new TextDecoder().decode(args[3]).slice(0, 12) : '?'
+      return [
+        `bootstrap scripts: install.sh sha256 ${digest(args[1])}…, install.ps1 sha256 ${digest(args[2])}…, nup-local.html sha256 ${local}…`,
+      ]
+    }
     case 'setAutoAttesters':
       return Array.isArray(args[1]) && args[1].length
         ? [
@@ -225,6 +238,8 @@ const decisions = new Set([
   'SmallPolicyChanged',
   'GrowthReserveChanged',
   'HoldRoundsChanged',
+  'PolicyChanged',
+  'BootstrapChanged',
   'AutoAttestersChanged',
   'Resumed',
   'UpgradeApproved',
@@ -287,6 +302,24 @@ export function derive(input: GateCall[], abi: Abi): Model {
         `: ${admins} seats, guardian `,
         { addr: String(c.args[1] ?? '?') },
         `, Réti registry ${n(c.args[2])}`,
+      ])
+      continue
+    }
+    // An application update with no method: the pre-minted app ID receiving its gate program (the minter's
+    // placeholder allows one update), or an upgrade carried out outside the gate's own upgrade() method.
+    if (c.update && !c.method) {
+      item(c, 'upgrade', [{ addr: c.sender }, ' replaced the gate program (application update)'])
+      continue
+    }
+    // A gate on a pre-minted app ID (format 5) is installed by one setup call instead of its create call.
+    if (c.method === 'setup' && c.args.length === 5) {
+      const admins = Array.isArray(c.args[0]) ? c.args[0].length : '?'
+      item(c, 'create', [
+        'Gate set up by ',
+        { addr: c.sender },
+        `: ${admins} seats, guardian `,
+        { addr: String(c.args[1] ?? '?') },
+        `, Réti registry ${n(c.args[2])}, delegation registry ${n(c.args[3])}, upgrade wait ${n(c.args[4]).toLocaleString('en')} s`,
       ])
       continue
     }
