@@ -62,18 +62,22 @@ if (
   })
 }
 
-// "Install app" where the browser offers it (Chrome, Edge, Android). iOS installs through Share > Add to Home Screen.
+// "Install on home screen" where the browser offers it (Chrome, Edge, Android), in its own row under the links.
+// iOS installs through Share > Add to Home Screen.
 window.addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault()
   const links = document.querySelector('.links')
-  if (!links || links.querySelector('.install-app')) return
+  if (!links || document.querySelector('.install-app')) return
+  const row = document.createElement('div')
+  row.className = 'install-row'
   const button = document.createElement('button')
   button.type = 'button'
   button.className = 'btn install-app'
-  button.textContent = 'Install app'
+  button.textContent = 'Install on home screen'
   button.onclick = () => {
     void (e as Event & { prompt: () => Promise<void> }).prompt()
-    button.remove()
+    row.remove()
   }
-  links.append(button)
+  row.append(button)
+  links.after(row)
 })
