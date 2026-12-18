@@ -1,11 +1,11 @@
-// The shared transaction layer against the live testnet gate: a seat's withdrawVote simulates with an empty
+// The shared transaction layer against the live mainnet gate 3814814814: a seat's withdrawVote simulates with an empty
 // signature (no keys needed), governance signing and export are refused, and unknown methods are refused.
 import { expect, test } from 'bun:test'
 import algosdk from 'algosdk'
 import { setSession } from '../src/session'
 import { call, exportUnsigned, method, signWithWallet, simulate, submit, suggested } from '../src/tx'
 
-const seat0 = 'COOP4HTKFJZCEZBDXCTCQBVIGOQXLBPNMBASVT3MYUCSDRZVYRVHFR6P2E'
+const seat0 = 'HEHACPBR64ZWDSQ2WJKJEVNHOLRGDPNUZPZ5KXJRGGL7C4OVDIYJ7MLSJ4'
 const live = process.env.NUP_LIVE === '1'
 
 test('methods come from the release ARC-56', () => {
@@ -19,7 +19,7 @@ test('governance cannot be exported, signed or broadcast', async () => {
     minFee: 1000n,
     firstValid: 1n,
     lastValid: 1000n,
-    genesisID: 'testnet-v1.0',
+    genesisID: 'mainnet-v1.0',
     genesisHash: new Uint8Array(32),
     flatFee: true,
   }
@@ -30,7 +30,7 @@ test('governance cannot be exported, signed or broadcast', async () => {
   await expect(submit([file])).rejects.toThrow('read-only')
 })
 
-test.skipIf(!live)('a seat withdrawVote simulates on the testnet gate', async () => {
+test.skipIf(!live)('a seat withdrawVote simulates on the mainnet gate', async () => {
   const sp = await suggested()
   const r = await simulate([call({ method: 'withdrawVote', args: [1n], sender: seat0 }, sp)])
   expect(r.failure ?? '').not.toContain('signature')

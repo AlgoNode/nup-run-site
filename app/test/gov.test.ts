@@ -1,5 +1,6 @@
 // Governance actions on the release's program: ballots and box references as the CLI builds them, and (NUP_LIVE=1)
-// seat calls simulated on the live testnet gate 781362887 (NodeUp 0.5.8) with empty signatures, plus a refused non-seat.
+// seat calls simulated on the live mainnet gate 3814814814 (NodeUp 0.5.14, format 5) with empty signatures, plus a refused
+// non-seat. Simulation only: nothing is signed or sent.
 import { expect, test } from 'bun:test'
 import { concat, hex, utf8 } from '../src/chain'
 import { hasMethod, holdKey, proposalKey, releaseKey } from '../src/contract'
@@ -9,11 +10,15 @@ import { parseDigest, rolesOf } from '../src/gov/roles'
 import { appAddress, method, simulate } from '../src/tx'
 
 const live = process.env.NUP_LIVE === '1'
+// Mainnet gate 3814814814: its five seats and the guardian (not a seat).
 const seats = [
-  'COOP4HTKFJZCEZBDXCTCQBVIGOQXLBPNMBASVT3MYUCSDRZVYRVHFR6P2E',
-  'T4ZHQBHBLPMKDBWBOM25WTPUMKWIWDF3ZEEGKXHBFBNJK3PV6UPMZ2TBME',
-  'BHTMW3EABAXY54YOAV7U26WRCXS6HIQBYXMRG2X5ACAM5Q4HS7SAKSVMEE',
+  'HEHACPBR64ZWDSQ2WJKJEVNHOLRGDPNUZPZ5KXJRGGL7C4OVDIYJ7MLSJ4',
+  '2ZIW5AAQLU33QXLJZYRMMFPQPWBYGASPOWKDDW7REOZYTYKUQWGG4IPHCU',
+  'J2AH2HV6WLVKJ4QNRSI3YNFCXV24TPXKXDK5XDEFHMVZ2BVL5BRGJ36KDU',
+  'WEE5J5EVEY57XSXSNM4757VCHDLDIT2Y2KG3YUMCXJ5K6OORDWXR735IJY',
+  'QOT67FBO3RWRMKUDPSLPSLMKMW3NTW2FMKZGKJJKM6ZH3O47S3EDERMZLU',
 ]
+const guardianAddr = 'SGF56YJMNS27CXOK5F6WGMPSWCHCVHFD7C423FTXKE6UBXSPTRAJZQFNN4'
 const target = new Uint8Array(32).fill(0xab)
 const manifest = new Uint8Array(32).fill(0xcd)
 
@@ -55,9 +60,9 @@ test('roles from gate state', () => {
   expect(rolesOf(gate, appAddress())).toEqual({ seat: null, guardian: false, auto: false })
 })
 
-// Gate 781362887 has no bundle yet: approveRelease references t, H and p‖manifest‖flags like the CLI and is refused
+// Gate 3814814814 has no bundle yet: approveRelease references t, H and p‖manifest‖flags like the CLI and is refused
 // before signing and by the gate; a seat's bundle (built by the form's code from a local manifest) simulates.
-test.skipIf(!live)('testnet: approveRelease from a seat references t, H, p‖m‖f; a seat bundle simulates', async () => {
+test.skipIf(!live)('mainnet: approveRelease from a seat references t, H, p‖m‖f; a seat bundle simulates', async () => {
   const r = await build({ method: 'approveRelease', args: [target, manifest, 0] }, seats[0] as string)
   const call = r.txns.at(-1)
   const names = call?.applicationCall?.boxes.map((b) => hex(b.name)) ?? []
@@ -85,14 +90,17 @@ test.skipIf(!live)('testnet: approveRelease from a seat references t, H, p‖m�
   expect(sim.events.find((e) => e.name === 'ReleaseProposed')?.args.field8).toBe(3n)
 })
 
-test.skipIf(!live)('testnet: withdrawVote and pause from seat 0 (also the guardian) simulate', async () => {
-  for (const m of ['withdrawVote', 'pause']) {
-    const s = await simulate((await build({ method: m, args: [] }, seats[0] as string)).txns)
+test.skipIf(!live)('mainnet: withdrawVote from seat 0 and pause from the guardian simulate', async () => {
+  for (const [m, who] of [
+    ['withdrawVote', seats[0]],
+    ['pause', guardianAddr],
+  ] as const) {
+    const s = await simulate((await build({ method: m, args: [] }, who as string)).txns)
     expect(s.failure).toBeUndefined()
   }
 })
 
-test.skipIf(!live)('testnet: a non-seat is refused with the contract message', async () => {
+test.skipIf(!live)('mainnet: a non-seat is refused with the contract message', async () => {
   for (const m of ['withdrawVote', 'pause']) {
     const s = await simulate((await build({ method: m, args: [] }, appAddress())).txns)
     expect(s.failure).toContain('not a current admin')
