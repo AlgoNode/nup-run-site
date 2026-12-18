@@ -44,7 +44,7 @@ test('permit, receipt and calendar of the confirmed first native booking', () =>
   expect(hex(permit.target)).toBe(env.target as string)
   expect(permit.delegate).toBe(env.delegate as string)
   expect(permit.grants.map(address)).toEqual([env.grant as string])
-  expect(permit.until).toBe(800n)
+  expect(permit.until).toBe(8000n)
   expect(permit.weight > 1_000_000n).toBe(true) // small-validator start
   const receipt = decodeReceipt(box(env.gate as string, receiptKey(key)) as Uint8Array)
   expect(receipt?.start).toBe(permit.start)
@@ -106,8 +106,9 @@ test.skipIf(!!process.env.NUP_DEV_RELEASE)(
     expect(node.grants.map((g) => g?.owner)).toEqual([a1, a2])
     const release = chain.releases[0] as NonNullable<(typeof chain.releases)[0]>
     const input = bookingInput(chain, node, { release, expiry: 100, requested: 0n }, 1000)
-    // Format 3: permit (201 + 32·2), receipt and one prepaid marker per account, 5000 + 400·(2·33 + 186 + 96) + 2·22,100.
-    expect(input.deposit).toBe(5000 + 400 * (2 * 33 + 186 + 96) + 2 * 22_100)
+    // Format 4 and later: permit (201 + 32·2), 56-byte receipt and one prepaid marker per account,
+    // 5000 + 400·(2·33 + 226 + 96) + 2·22,100.
+    expect(input.deposit).toBe(5000 + 400 * (2 * 33 + 226 + 96) + 2 * 22_100)
     const sp = {
       flatFee: true,
       fee: 0n,

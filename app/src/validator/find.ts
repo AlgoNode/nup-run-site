@@ -68,6 +68,11 @@ export interface Gate {
   registryPinned: 'current' | 'v0.5.0' | 'unknown'
   /** The gate's program against the release pins: only the current one is driven through this ARC-56. */
   program: Program
+  /**
+   * Program bytes (approval and clear) above 8,192: a format 5 gate (8,551 + 4) charges these 363 bytes to the box read
+   * budget of every group that calls it, shared with the boxes the calls read (GOVERNANCE.md, Program size).
+   */
+  excess: number
   /** The release's gate program has hold() (new contract): bookings check for running holds. */
   holds: boolean
   /** The gate runs the pinned program with release proposals: nodes read p‖manifest‖flags (lib/ledger.sh). */
@@ -163,6 +168,7 @@ export async function readGate(src: Source, gateId: number): Promise<Gate> {
     threshold: Number(n('smallThreshold')),
     registryPinned,
     program,
+    excess: Math.max(0, b64(params['approval-program']).length + b64(params['clear-state-program']).length - 8192),
     holds: hasMethod('hold'),
     proposals: program.kind === 'current' && hasMethod('proposeRelease'),
     tiers: program.kind === 'current' && hasMethod('setLevel'),

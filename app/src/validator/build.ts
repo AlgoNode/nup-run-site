@@ -1,11 +1,14 @@
 // Booking and cancellation groups. The booking group is the one `updater.sh booking-request` writes
-// (lib/booking-request.sh, NodeUp 0.5.11): for a native node of four or five accounts a resources() call carrying its
+// (lib/booking-request.sh, NodeUp 0.5.14): for a native node of four or five accounts a resources() call carrying its
 // marker boxes, an optional permit deposit from B to the gate, then bookNative or bookReti with a flat fee of 257
 // minimum fees and the same references, written as one access list in the same order. Like goal, each transaction
 // carries a random 8-byte note and the application calls omit the genesis ID. On a release-tiers gate the call also
 // takes the booking mode (0 normal, 1 early, 2 binary-only with acknowledgement), which the gate stores as the
 // permit's kind byte. Format 3 adds the calendar markers (m ‖ account, m ‖ Réti key) after the calendar box and
-// prepays them with the permit deposit.
+// prepays them with the permit deposit. Format 4 keeps the group and grows the receipt to 56 bytes (payer and box
+// rent, returned on cancel: deposits rise by 16,000) and refuses a manual booking that may expire before its window
+// ends. A format 5 gate (above 8,192 bytes) needs box read budget for its excess; the booking's own box references
+// cover it, as the CLI's do.
 // Loaded lazily with the actions: this module pulls in algosdk through tx.ts.
 import algosdk from 'algosdk'
 import { concat, equal } from '../chain'
@@ -16,7 +19,9 @@ import { live } from './find'
 import {
   bookingFeeFactor,
   inlineMarkers,
+  levelKey,
   markerKeys,
+  type Permit,
   permitDeposit,
   receiptKey,
   retiValidatorKey,
@@ -205,6 +210,12 @@ export function bookingInput(chain: Chain, node: Node, c: BookingChoice, minFee:
     )
   if (!(c.expiry > gate.round && c.expiry <= gate.round + 60_000))
     refuse(`expiry must lie after round ${gate.round} and at most 60,000 rounds ahead`)
+  // Format 4 (lib/booking-request.sh): the gate refuses a manual booking whose expiry comes before its window ends,
+  // counting a round as 2 seconds. A requested hour ends by the next UTC hour; the earliest window is chosen on-chain.
+  if (c.requested >= 3600n) {
+    const minimum = gate.round + Math.floor((Number(c.requested) + 3600 - gate.time + 1) / 2)
+    if (c.expiry < minimum) refuse(`booking expiry ends before the requested window; use at least round ${minimum}`)
+  }
   if (!node.scopeOk)
     refuse('the grants do not bind this exact member set (scope mismatch); every member needs a fresh grant')
   if (!node.delegate) refuse('no delegate B: the node has no grant for this gate')
@@ -266,50 +277,97 @@ export interface CancelInput {
   boxBytes: number
   /** Format 3: the markers an unstarted booking's cancel rewrites (updater.algo.ts cancelBooking, markStarts). */
   markers: Uint8Array[]
+  /** Format 4: the release box t ‖ target the stale check reads and the level record l ‖ key cancelBooking checks. */
+  release: Uint8Array
+  level: Uint8Array
+  /** Format 4: the receipt's payer, who gets the box rent back by an inner payment (refund). */
+  payer: string | null
+  refund: boolean
+  /** Program bytes above 8,192 charged to the group's box read budget (format 5: 363). */
+  excess: number
+  /** Format 4: a stale booking anyone may cancel; the gate then checks no grant and calls no registry. */
+  stale: boolean
   minFee: number
 }
 
 /**
  * cancel(members, grants) or cancelReti(validator, node, slots, grant), with the permit, receipt and calendar boxes,
- * the format 3 markers (m ‖ account or m ‖ Réti key, 16 bytes each), the registry resources the call reads, and empty
- * box references to cover the 3,200-byte calendar's I/O quota. A five-account cancel by B lists 14 references.
- * Fee: one minimum fee plus one for each inner call the gate makes (registry grant lookups, Réti getters).
+ * the release box and level record (format 4: the stale check and the refund read them), the format 3 markers
+ * (m ‖ account or m ‖ Réti key, 16 bytes each), the registry resources the call reads, the receipt's payer when
+ * someone else cancels, and empty box references to cover the box read budget: the 3,200-byte calendar and the other
+ * boxes, plus a format 5 program's 363 bytes above 8,192. The access list holds at most 16 entries: when the call
+ * would need more (a native node of several accounts cancelled by B), the markers and any remaining empty references
+ * go into a resources() call before it, as bookings carry four or five markers (lib/booking-request.sh).
+ * Fee: one minimum fee, plus one for each inner call the gate makes (registry grant lookups, Réti getters) and one for
+ * the refund payment of a format 4 receipt.
  */
 export function cancelGroup(i: CancelInput, sp: algosdk.SuggestedParams): algosdk.Transaction[] {
-  const own = [i.key, receiptKey(i.key), calendarKey, ...i.markers]
+  const core = [i.key, receiptKey(i.key), calendarKey, i.release, i.level]
   const foreign = i.grants.map((name) => ({ appId: i.delegation, name }))
   let inner = i.grants.length
   const apps = i.grants.length ? [i.delegation] : []
-  if (i.reti_) {
+  if (i.stale) {
+    foreign.splice(0)
+    apps.splice(0)
+    inner = 0
+  } else if (i.reti_) {
     apps.push(i.reti)
     foreign.push({ appId: i.reti, name: retiValidatorKey(i.reti_.validator) })
     inner = i.reti_.owner ? 1 : 3
     if (i.reti_.owner) foreign.splice(0, i.grants.length)
     if (i.reti_.owner) apps.splice(0, apps.length, i.reti)
   }
-  const bytes = calendarBytes + i.boxBytes + 16 * i.markers.length
-  const refs = own.length + foreign.length
+  if (i.refund) inner += 1
+  const accounts = i.payer && i.payer !== i.sender ? [i.payer] : []
+  const bytes = calendarBytes + i.boxBytes + 16 * i.markers.length + i.excess
+  const refs = core.length + i.markers.length + foreign.length
   const pad = Math.max(0, Math.ceil(bytes / 1024) - refs)
+  const fixed = core.length + foreign.length + apps.length + accounts.length
+  const split = fixed + i.markers.length > maxAccess
+  const own = split ? core : [...core, ...i.markers]
+  const room = Math.max(0, maxAccess - fixed - (split ? 0 : i.markers.length))
+  const empty = () => new Uint8Array(0)
+  const inlinePad = Math.min(pad, room)
+  const extra = split ? [...i.markers] : []
+  extra.push(...Array.from({ length: pad - inlinePad }, empty))
   const args = i.reti_
     ? [i.reti_.validator, BigInt(i.reti_.node), i.reti_.slots, i.grants[0] as Uint8Array]
     : [concat(i.members), concat(i.grants)]
-  return [
+  const app = (note: Uint8Array) =>
     call(
       {
         method: i.reti_ ? 'cancelReti' : 'cancel',
         args,
         sender: i.sender,
+        accounts,
         apps,
         foreignBoxes: foreign,
-        boxes: [...own, ...Array.from({ length: pad }, () => new Uint8Array(0))],
+        boxes: [...own, ...Array.from({ length: inlinePad }, empty)],
         fee: (1 + inner) * i.minFee,
-        note: randomNote(),
+        note,
         access: true,
         appId: i.gate,
       },
       { ...sp, genesisID: '' },
-    ),
-  ]
+    )
+  return assemble({ sender: i.sender, gate: i.gate, extra, deposit: 0, minFee: i.minFee }, app, sp)
+}
+
+/** The most entries one application call's access list holds (accounts, apps and boxes together). */
+export const maxAccess = 16
+
+/**
+ * updater.algo.ts stale(): a booking the node can no longer install. One of an earlier pause cycle; a manual one whose
+ * window ended or expiry passed (a finished automatic one stays for its rebooks); a normal, binary-only or automatic
+ * one whose release was removed or reapproved (early bookings have no approval to compare).
+ */
+export function stale(chain: Chain, permit: Permit): boolean {
+  const { gate } = chain
+  if (permit.cycle !== gate.cycle) return true
+  if (permit.kind !== 3 && (permit.end <= BigInt(gate.time) || permit.until < BigInt(gate.round))) return true
+  if (permit.kind === 1) return false
+  const release = chain.releases.find((r) => !r.early && equal(r.target, permit.target))
+  return !release || !equal(release.approvalId, permit.approvalId)
 }
 
 /** Who may cancel: B with the live grants, any native member alone (empty grants), the Réti owner, or B for Réti. */
@@ -320,6 +378,8 @@ export function cancelInput(chain: Chain, node: Node, sender: string, minFee: nu
   if (!permit) throw new Refusal('this node has no booking to cancel')
   const permitBytes = (node.kind === 'reti' ? 288 : 200 + 32 * node.members.length) + (gate.tiers ? 1 : 0)
   const memberAddrs = node.members.map((m) => algosdk.encodeAddress(m))
+  const receiptBytes = node.receipt?.payer ? 56 : 16
+  const released = chain.releases.some((r) => !r.early && equal(r.target, permit.target))
   const base = {
     kind: node.kind,
     gate: gate.id,
@@ -329,9 +389,35 @@ export function cancelInput(chain: Chain, node: Node, sender: string, minFee: nu
     members: node.members,
     key: node.key,
     // permit, receipt, and (when passed) grant records and the Réti validator record
-    boxBytes: permitBytes + 16 + 105 * permit.grants.length + (node.reti?.recordBytes ?? 0),
+    boxBytes:
+      permitBytes +
+      receiptBytes +
+      105 * permit.grants.length +
+      (node.reti?.recordBytes ?? 0) +
+      (released ? 97 : 0) +
+      (node.level ? 99 + 32 * node.level.grants.length : 0),
     minFee,
     markers: gate.tiers ? markerKeys(node.kind, node.key, node.members) : [],
+    release: releaseKey(permit.target),
+    level: levelKey(node.key),
+    payer: node.receipt?.payer ?? null,
+    // cancelBooking pays the rent back (0 for a 16-byte receipt) unless the booking is automatic or a level record
+    // keeps the rent prepaid.
+    refund: node.receipt !== null && permit.kind !== 3 && node.level === null,
+    excess: gate.excess,
+    stale: stale(chain, permit),
+  }
+  // Format 4: anyone may cancel a stale booking, with any grants; the call then reads no grant.
+  if (base.stale) {
+    const reti_ = node.reti && {
+      validator: node.reti.validator,
+      node: node.reti.node,
+      slots: permit.slots ?? node.reti.slots,
+      owner: false,
+    }
+    return node.reti
+      ? { ...base, grants: [permit.grants[0] as Uint8Array], reti_: reti_ as NonNullable<typeof reti_> }
+      : { ...base, grants: [] }
   }
   if (node.reti) {
     const owner = sender === node.reti.owner

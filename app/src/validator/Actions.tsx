@@ -8,7 +8,7 @@ import { flagText } from '../contract'
 import { useSession } from '../session'
 import { suggested } from '../tx'
 import { type Built, TxFlow } from '../ui/TxFlow'
-import { bookingGroup, bookingInput, bookingMode, cancelGroup, cancelInput, Refusal } from './build'
+import { bookingGroup, bookingInput, bookingMode, cancelGroup, cancelInput, Refusal, stale } from './build'
 import { type Chain, findNative, findReti, isSmall, live, type Node, type Release, readChain } from './find'
 import { levelNames } from './layout'
 import { levelGroup, platformOptions } from './level'
@@ -292,8 +292,11 @@ function Cancel({ chain, node, onChanged }: { chain: Chain; node: Node; onChange
       if (grantsLive) out.push([permit.delegate, 'delegate B, with the booked grants'])
       for (const a of node.accounts) out.push([a, 'member, on its own (works after a revocation)'])
     }
+    // Format 4: anyone may cancel a stale booking (an earlier pause cycle, a finished window, a removed release).
+    if (stale(chain, permit) && address && !out.some(([a]) => a === address))
+      out.push([address, 'connected account (the booking is stale: anyone may cancel it)'])
     return out
-  }, [chain, node, permit])
+  }, [chain, node, permit, address])
   const preferred = candidates.find(([a]) => a === address)?.[0] ?? candidates[0]?.[0] ?? ''
   const [sender, setSender] = useState(preferred)
   const [open, setOpen] = useState(false)
@@ -313,10 +316,19 @@ function Cancel({ chain, node, onChanged }: { chain: Chain; node: Node; onChange
         ['Booking', p ? utcWindow(p.start, p.end) : 'none'],
         [
           'Grants passed',
-          input.grants.length ? input.grants.map((g) => algosdk.encodeAddress(g)).join(', ') : 'none (member cancel)',
+          input.stale
+            ? 'none (stale booking: the gate checks no grant)'
+            : input.grants.length
+              ? input.grants.map((g) => algosdk.encodeAddress(g)).join(', ')
+              : 'none (member cancel)',
         ],
-        ['Fee', algo(Number(txns[0]?.fee ?? 0))],
-        ['Effect', 'deletes the permit and receipt; an unopened window returns to the calendar'],
+        ['Fee', algo(txns.reduce((sum, t) => sum + Number(t.fee), 0))],
+        [
+          'Effect',
+          input.refund && input.payer
+            ? `deletes the permit and receipt and returns their box rent to ${input.payer}; an unopened window returns to the calendar`
+            : 'deletes the permit and receipt; an unopened window returns to the calendar',
+        ],
       ],
     }
   }, [node, sender])

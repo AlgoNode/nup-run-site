@@ -26,7 +26,7 @@ if (!algodUrl || !/^http:\/\/127\.0\.0\.1:\d+$/.test(algodUrl)) throw new Error(
   registry: env.registry,
   reti: env.reti,
   mirror: 'https://nup.run/m',
-  updater: '0.5.8',
+  updater: '0.5.14',
   local: false,
 }
 
@@ -87,7 +87,9 @@ async function book(query: string, requested: bigint, label: string) {
   const release = chain.releases[0]
   if (!release) throw new Error('no approved release')
   const sp = await tx.suggested()
-  const input = bookingInput(chain, n, { release, expiry: chain.gate.round + 500, requested }, Number(sp.minFee))
+  // Format 4 refuses a booking that may expire before its window ends (a round counts as 2 seconds): a window up to an
+  // hour ahead needs at least 1,800 rounds; the release suite uses 2,000.
+  const input = bookingInput(chain, n, { release, expiry: chain.gate.round + 2000, requested }, Number(sp.minFee))
   await send(label, bookingGroup(input, sp))
   const after = await node(query)
   if (!after.n.permit || !after.n.receipt) throw new Error(`${label}: no permit after booking`)
@@ -96,12 +98,27 @@ async function book(query: string, requested: bigint, label: string) {
   )
 }
 
+const balance = async (a: string): Promise<bigint> =>
+  BigInt(((await (await fetch(`${algodUrl}/v2/accounts/${a}?exclude=all`)).json()) as { amount: number }).amount)
+
 async function cancel(query: string, sender: string, label: string) {
   const { chain, n } = await node(query)
   const sp = await tx.suggested()
-  await send(label, cancelGroup(cancelInput(chain, n, sender, Number(sp.minFee)), sp))
+  const input = cancelInput(chain, n, sender, Number(sp.minFee))
+  const payer = input.payer && (await balance(input.payer))
+  await send(label, cancelGroup(input, sp))
   const after = await node(query)
-  if (after.n.permit || !after.n.receipt) throw new Error(`${label}: cancel must remove only the permit`)
+  if (after.n.permit) throw new Error(`${label}: cancel must remove the permit`)
+  // Format 4: with no level record the receipt goes and its payer gets the box rent back; a level record keeps both.
+  if (input.refund) {
+    if (after.n.receipt) throw new Error(`${label}: a refunded receipt must go`)
+    const now = input.payer && (await balance(input.payer))
+    const fees = input.payer === sender ? BigInt(cancelGroup(input, sp).reduce((s, t) => s + Number(t.fee), 0)) : 0n
+    const rent = BigInt(n.receipt?.rent ?? 0)
+    if (rent === 0n || BigInt(now ?? 0) - BigInt(payer ?? 0) !== rent - fees)
+      throw new Error(`${label}: payer ${input.payer} did not get the box rent ${rent} back`)
+    console.log(`  refunded ${rent} to ${input.payer}`)
+  } else if (!after.n.receipt) throw new Error(`${label}: cancel must keep the receipt next to a level record`)
 }
 
 async function automatic(query: string) {
@@ -128,6 +145,9 @@ await cancel(need('owner'), need('delegate'), 'native-cancel-by-delegate')
 await book(need('owner'), 0n, 'native-book-again')
 await cancel(need('owner'), need('owner'), 'native-cancel-by-member')
 await book('1', 0n, 'reti-book-with-deposit')
+// No level record yet: the owner's cancel returns the rent B paid (inner payment to the receipt's payer, referenced).
+await cancel('1', need('owner'), 'reti-cancel-refund-to-delegate')
+await book('1', 0n, 'reti-book-with-new-deposit')
 await automatic('1')
 await cancel('1', need('owner'), 'reti-cancel-by-owner')
 await book('1', 0n, 'reti-book-again')
