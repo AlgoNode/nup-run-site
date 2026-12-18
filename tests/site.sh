@@ -57,7 +57,7 @@ for name in ("index.html", "nup-local.html"):
   registry = [text(c) for k, c in cards if k == "registry"]
   app = sys.argv[2]
   gate = [f"goal app box info --app-id {app} -n str:install.sh | sed -n 's/^Value: str://p' | sudo bash"] * 2 + [
-      f"iex ((& $env:NUP_GOAL app box info --app-id {app} -n str:install.ps1) -match '^Value: str:' -replace '^Value: str:')"]
+      f"iex (-join ((& $env:NUP_GOAL app box info --app-id {app} -n str:install.ps1) -match '^Value: str:' -replace '^Value: str:'))"]
   if verified != gate: bad.append(f"{name}: verified cards {verified!r}")
   want = ["curl -fsSL https://nup.run/install.sh | sudo bash"] * 2 + ["irm https://nup.run/install.ps1 | iex"]
   if quick != want: bad.append(f"{name}: quick cards {quick!r}")
