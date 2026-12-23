@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { Addr, loadNames } from '../src/read/names'
 import { Parts } from '../src/read/Panels'
+import { BallotCell } from '../src/views/Governance'
 
 const named = 'URTHOQHNY5B4ZZSOBFVAZXOYCHC7EHGYOGCIEJVHKVEPTWXVT7SAZDRIVE'
 const plain = 'HEHACPBR64ZWDSQ2WJKJEVNHOLRGDPNUZPZ5KXJRGGL7C4OVDIYJ7MLSJ4'
@@ -48,4 +49,16 @@ test('the lookup chunk brings the Buffer that browsers lack', async () => {
   } finally {
     globalThis.Buffer = node
   }
+})
+
+test('a ballot has a button for phones beside its text; a seat without one has neither', () => {
+  const state = { holds: new Map(), named: {} } as unknown as Parameters<typeof BallotCell>[0]['state']
+  const cell = (b: Parameters<typeof BallotCell>[0]['b']) =>
+    renderToStaticMarkup(
+      <BallotCell seat={2} b={b} addr={plain} state={state} round={1} history={null} labels={new Map()} />,
+    )
+  const voted = cell({ kind: 'approve', hash: 'ab'.repeat(32) } as Parameters<typeof BallotCell>[0]['b'])
+  expect(voted).toContain('<div class="wide-only">')
+  expect(voted).toContain('aria-label="View the ballot of seat 2"')
+  expect(cell(null)).toBe('<td class="hint">No vote</td>')
 })

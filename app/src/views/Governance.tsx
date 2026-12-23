@@ -2,7 +2,8 @@
 // attestations), other open proposals and the rest of the history.
 // State and boxes are plain REST reads; history (algosdk, msgpack blocks) loads in its own chunk after the status
 // renders.
-import { type RefObject, useEffect, useMemo, useRef, useState } from 'react'
+import { Dialog } from '@base-ui/react/dialog'
+import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from 'react'
 import { type AppParams, application, hex, status } from '../chain'
 import { cfg } from '../config'
 import {
@@ -126,36 +127,40 @@ const ago = (rounds: bigint) => (rounds <= 0n ? 'this round' : `${duration(round
 /** A seat that has not acted for the longest hold length (216,000 rounds, about a week) is flagged quiet. */
 const QUIET = 216_000n
 
-function BallotCell(props: {
+/** A seat's hold or ballot in words, and whether it still counts; null when the seat has neither. */
+function ballotText(props: {
   b: Ballot | null
   addr: string
   state: GateState
   round: number
   history: HistoryState | null
   labels: Labels
-}) {
+}): { text: ReactNode; counts: boolean } | null {
   const { b, addr, state, round, history, labels } = props
   const hold = state.holds.get(addr)
   if (hold && hold.until > BigInt(round)) {
     const left = hold.until - BigInt(round)
-    return (
-      <td>
+    const text = (
+      <>
         Hold <TargetLabel target={hex(hold.target)} labels={labels} /> · {left.toLocaleString('en')} rounds left (about{' '}
         {duration(left)})
-      </td>
+      </>
     )
+    return { text, counts: true }
   }
   const s = ballotStatus(b, history?.model?.proposals ?? new Map(), num(state, 'sequence') ?? 0n)
-  if (s.kind === 'none') return <td className="hint">No vote</td>
-  if (s.kind === 'unknown')
-    return (
-      <td className="hint">
+  if (s.kind === 'none') return null
+  if (s.kind === 'unknown') {
+    const text = (
+      <>
         {s.ballot.kind === 'reject' ? 'Reject ' : 'Ballot '}
         <code title={s.ballot.hash}>{s.ballot.hash.slice(0, 12)}…</code>
-      </td>
+      </>
     )
-  return (
-    <td className={s.kind === 'stale' ? 'hint' : undefined}>
+    return { text, counts: false }
+  }
+  const text = (
+    <>
       {s.proposal.method === 'approveRelease' && s.proposal.target ? (
         <>
           {s.reject ? 'Reject ' : 'Approve '}
@@ -167,6 +172,36 @@ function BallotCell(props: {
         </>
       )}
       {s.kind === 'stale' && ` · stale (sequence ${s.proposal.sequence})`}
+    </>
+  )
+  return { text, counts: s.kind !== 'stale' }
+}
+
+/** The ballot in the table; on a phone a button that opens it in a dialog. */
+export function BallotCell({ seat, ...props }: { seat: number } & Parameters<typeof ballotText>[0]) {
+  const ballot = ballotText(props)
+  if (!ballot) return <td className="hint">No vote</td>
+  return (
+    <td className={ballot.counts ? undefined : 'hint'}>
+      <div className="wide-only">{ballot.text}</div>
+      <div className="narrow-only">
+        <Dialog.Root>
+          <Dialog.Trigger className="btn" aria-label={`View the ballot of seat ${seat}`}>
+            View
+          </Dialog.Trigger>
+          <Dialog.Portal>
+            <Dialog.Backdrop className="dialog-backdrop" />
+            <Dialog.Popup className="dialog">
+              <Dialog.Title>Ballot of seat {seat}</Dialog.Title>
+              <Dialog.Description className="hint">
+                <Addr a={props.addr} n={10} />
+              </Dialog.Description>
+              <div className="ballot">{ballot.text}</div>
+              <Dialog.Close className="btn">Close</Dialog.Close>
+            </Dialog.Popup>
+          </Dialog.Portal>
+        </Dialog.Root>
+      </div>
     </td>
   )
 }
@@ -291,7 +326,7 @@ export default function Governance() {
           {seats >= 5 && hasMethod('reject') ? ', one more for each reject' : ''}. The guardian, or any single admin,
           can pause new installations.
         </p>
-        <div className="table-box">
+        <div className="table-box seats">
           <table>
             <thead>
               <tr>
@@ -320,6 +355,7 @@ export default function Governance() {
                       </td>
                     )}
                     <BallotCell
+                      seat={i}
                       b={ballots[i] ?? null}
                       addr={a}
                       state={state}
