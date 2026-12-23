@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { short } from '../chain'
 import { cfg } from '../config'
+import { Addr, useName } from '../read/names'
 import { duration } from '../read/Panels'
 import { type Governor, liveGovSource, pqLabel, pqTone, readGovernors, SCAN_LIMIT } from './governors'
 
@@ -18,20 +19,34 @@ function why(g: Governor): string {
   return `round ${s.round}: ${s.kind === 'pqsig:f1' ? 'Falcon-1024 (pqsig f1)' : s.kind}${by}${g.authAddr ? ` · auth-addr now ${g.authAddr}` : ''}`
 }
 
+/** The name on its own line above a short address; without a name the full address where it fits. */
+function GovernorName({ address }: { address: string }) {
+  const name = useName(address)
+  return (
+    <>
+      {name && <strong className="nfd">{name}</strong>}
+      <code title={address}>
+        {name ? (
+          short(address, 6)
+        ) : (
+          <>
+            <span className="wide-only">{address}</span>
+            <span className="narrow-only">{short(address, 6)}</span>
+          </>
+        )}
+      </code>
+    </>
+  )
+}
+
 export function Governors() {
   const [state, setState] = useState<State>(null)
-  const [names, setNames] = useState<Map<string, string>>(new Map())
   useEffect(() => {
     let live = true
     readGovernors(liveGovSource(), cfg.appId)
       .then((r) => {
         if (!live) return
         setState(r)
-        // Names come later from their own chunk; without them the table keeps the addresses.
-        import('./nfd')
-          .then((m) => m.reverseNames(r.governors.map((g) => g.address)))
-          .then((n) => live && setNames(n))
-          .catch(() => {})
       })
       .catch((e: unknown) => live && setState({ error: e instanceof Error ? e.message : String(e) }))
     return () => {
@@ -60,7 +75,6 @@ export function Governors() {
             </thead>
             <tbody>
               {state.governors.map((g) => {
-                const nfd = names.get(g.address)
                 const last = g.seen
                   ? `round ${g.seen.toLocaleString('en')} · ${duration(Math.max(0, state.round - g.seen))} ago`
                   : g.signature
@@ -70,17 +84,7 @@ export function Governors() {
                   <tr key={g.seat}>
                     <td>{g.seat}</td>
                     <td>
-                      {nfd && <strong className="nfd">{nfd}</strong>}
-                      <code title={g.address}>
-                        {nfd ? (
-                          short(g.address, 6)
-                        ) : (
-                          <>
-                            <span className="wide-only">{g.address}</span>
-                            <span className="narrow-only">{short(g.address, 6)}</span>
-                          </>
-                        )}
-                      </code>
+                      <GovernorName address={g.address} />
                     </td>
                     <td>
                       <span className={tone[pqTone(g.pq)]} title={why(g)}>
@@ -89,7 +93,7 @@ export function Governors() {
                       <div className="hint narrow-only">last active {last}</div>
                       {g.authAddr && (
                         <div className="hint">
-                          signer <code title={g.authAddr}>{short(g.authAddr, 6)}</code>
+                          signer <Addr a={g.authAddr} />
                         </div>
                       )}
                     </td>

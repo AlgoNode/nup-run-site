@@ -124,7 +124,7 @@ describe.skipIf(!run)('governors panel on a private ledger', () => {
   })
 
   test('a private ledger has no NFD registry: no names, no error', async () => {
-    const { reverseNames } = await import('../src/validator/nfd')
+    const { reverseNames } = await import('../src/read/nfd')
     expect((await reverseNames([f0.address])).size).toBe(0)
   })
 })

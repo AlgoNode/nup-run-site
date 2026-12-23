@@ -3,7 +3,7 @@
 // State and boxes are plain REST reads; history (algosdk, msgpack blocks) loads in its own chunk after the status
 // renders.
 import { type RefObject, useEffect, useMemo, useRef, useState } from 'react'
-import { type AppParams, application, hex, short, status } from '../chain'
+import { type AppParams, application, hex, status } from '../chain'
 import { cfg } from '../config'
 import {
   type Ballot,
@@ -19,6 +19,7 @@ import {
 import { type GateBoxes, readBoxes } from '../read/boxes'
 import type { HistoryState, LiveHistory } from '../read/live'
 import { type Labels, readManifest } from '../read/manifest'
+import { Addr } from '../read/names'
 import {
   duration,
   History,
@@ -308,7 +309,7 @@ export default function Governance() {
                   <tr key={a}>
                     <td>{i}</td>
                     <td>
-                      <code title={a}>{short(a, 10)}</code> {a === g && <span className="badge">guardian</span>}{' '}
+                      <Addr a={a} n={10} /> {a === g && <span className="badge">guardian</span>}{' '}
                       {a === cfg.creator && <span className="badge">creator</span>}{' '}
                       {a === address && <span className="badge badge-accent">you</span>}
                     </td>
@@ -334,7 +335,7 @@ export default function Governance() {
         </div>
         {g && !state.seats.includes(g) && (
           <p className="hint">
-            Guardian: <code>{g}</code>
+            Guardian: <Addr a={g} full />
           </p>
         )}
         {state.autoAttesters.length > 0 && (
@@ -342,7 +343,7 @@ export default function Governance() {
             Automated attesters ({state.autoAttesters.length} of 5 slots):{' '}
             {state.autoAttesters.map((a) => (
               <span key={a}>
-                <code title={a}>{short(a)}</code> <span className="badge">automated</span>{' '}
+                <Addr a={a} /> <span className="badge">automated</span>{' '}
               </span>
             ))}
           </p>
