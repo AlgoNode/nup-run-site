@@ -153,6 +153,7 @@ footer { padding: 1rem 0 1.25rem; }
 .attests { display: flex; flex-wrap: wrap; gap: .35rem; }
 .badge-warn { border-color: var(--nu-warn); color: var(--nu-warn); }
 .badge-ok { border-color: var(--nu-success); color: var(--nu-success); }
+@media (min-width: 641px) { .seat-addr { white-space: nowrap; } }
 .governors .nfd { display: block; }
 .governors .narrow-only { display: none; }
 @media (max-width: 640px) { .governors .wide-only { display: none; } .governors span.narrow-only { display: inline; } .governors div.narrow-only { display: block; } }

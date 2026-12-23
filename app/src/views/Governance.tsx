@@ -308,7 +308,7 @@ export default function Governance() {
                 return (
                   <tr key={a}>
                     <td>{i}</td>
-                    <td>
+                    <td className="seat-addr">
                       <Addr a={a} n={10} /> {a === g && <span className="badge">guardian</span>}{' '}
                       {a === cfg.creator && <span className="badge">creator</span>}{' '}
                       {a === address && <span className="badge badge-accent">you</span>}
