@@ -2,7 +2,7 @@
 // attestations, history lines), other open matters, and the rest of the history. Presentational only: the data comes
 // from the boxes (REST), the lazily loaded history chunk and read/versions.ts.
 import { type ReactNode, useState } from 'react'
-import { hex, short } from '../chain'
+import { hex } from '../chain'
 import { cfg } from '../config'
 import {
   type Ballot,
@@ -18,6 +18,7 @@ import {
 import type { Attestation, HistoryItem, Part, Proposal } from './history'
 import type { HistoryState } from './live'
 import type { Labels, ManifestRead } from './manifest'
+import { Addr } from './names'
 import { ballotStatus, openProposals, type Tally, tally, verdictName } from './tally'
 import type { ByVersion, DigestRow, ReleaseProposalRow, VersionGroup } from './versions'
 
@@ -61,9 +62,7 @@ export function Parts({ parts, labels }: { parts: Part[]; labels: Labels }): Rea
       <TargetLabel key={i} target={p.target} labels={labels} />
     ) : (
       // biome-ignore lint/suspicious/noArrayIndexKey: parts are static per line
-      <code key={i} title={p.addr}>
-        {short(p.addr)}
-      </code>
+      <Addr key={i} a={p.addr} />
     ),
   )
 }
@@ -81,7 +80,7 @@ function Attestations({ list }: { list: Attestation[] }) {
     <span className="attests">
       {list.map((a) => (
         <span key={a.txid} className={a.verdict === 2 ? 'badge badge-warn' : 'badge'} title={`report ${a.report}`}>
-          {verdictName(a.verdict)} · {short(a.by, 5)}
+          {verdictName(a.verdict)} · <Addr a={a.by} n={5} />
           {a.automated ? ' automated' : ' seat'}
         </span>
       ))}
@@ -100,16 +99,16 @@ export interface PanelsProps {
   onScan: (from: number, to: number) => void
 }
 
-const seatOf = (seats: string[], addr: string) => {
+function SeatOf({ seats, addr }: { seats: string[]; addr: string }) {
   const i = seats.indexOf(addr)
-  return i < 0 ? short(addr) : `seat ${i}`
+  return i < 0 ? <Addr a={addr} /> : `seat ${i}`
 }
 
 function Holds({ holds, seats, round }: { holds: HoldEntry[]; seats: string[]; round: number }) {
   return holds.map((h) => (
     <span key={h.holder} className="bad">
       {' '}
-      · on hold by {seatOf(seats, h.holder)} until round {h.until.toLocaleString('en')} (
+      · on hold by <SeatOf seats={seats} addr={h.holder} /> until round {h.until.toLocaleString('en')} (
       {duration(h.until - BigInt(round))})
     </span>
   ))
@@ -267,9 +266,8 @@ function ProposedBy({ p }: { p: ReleaseProposalRow }) {
       {p.digests.length === 1 ? '' : 's'} ·{' '}
       {p.by ? (
         <>
-          proposed by <code title={p.by}>{short(p.by)}</code>{' '}
-          {p.automated && <span className="badge">automated attester</span>} at round {p.round?.toLocaleString('en')}{' '}
-          {p.txid && <Tx id={p.txid} />}
+          proposed by <Addr a={p.by} /> {p.automated && <span className="badge">automated attester</span>} at round{' '}
+          {p.round?.toLocaleString('en')} {p.txid && <Tx id={p.txid} />}
         </>
       ) : (
         <span className="hint">proposer not in the history read yet</span>
