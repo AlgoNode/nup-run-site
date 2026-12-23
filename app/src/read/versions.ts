@@ -58,6 +58,8 @@ export interface ReleaseProposalRow {
   automated?: boolean
   round?: number
   txid?: string
+  /** Every binary it lists is approved with the same manifest under other flags, and no current ballot is for it. */
+  replaced?: true
 }
 
 export interface VersionGroup {
@@ -147,7 +149,21 @@ export function byVersion(model: Model | null, boxes: GateBoxes | null, labels: 
     return g
   }
 
-  for (const { version: _, ...p } of proposals.values()) group(undefined, p.manifest).proposals.push(p)
+  // A ballot the history can't name may be for any bundle: while there is one, nothing counts as replaced.
+  const known = model?.proposals ?? new Map<string, Proposal>()
+  const cast = seats.ballots.flatMap((b) => (b ? [known.get(b.hash)] : []))
+  const replaced = (p: ReleaseProposalRow): boolean =>
+    p.flags !== null &&
+    p.digests.length > 0 &&
+    p.digests.every((t) => {
+      const r = approvedBox.get(t)
+      return r !== undefined && hex(r.manifest) === p.manifest && r.flags !== null && r.flags !== p.flags
+    }) &&
+    cast.every(
+      (b) => b && (b.sequence !== seats.sequence || b.decided || b.manifest !== p.manifest || b.flags !== p.flags),
+    )
+  for (const { version: _, ...p } of proposals.values())
+    group(undefined, p.manifest).proposals.push(replaced(p) ? { ...p, replaced: true } : p)
   const removed = new Set(
     [...(model?.proposals.values() ?? [])]
       .filter((p) => p.method === 'removeRelease' && p.decided)
