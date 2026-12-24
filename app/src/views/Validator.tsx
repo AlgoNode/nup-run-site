@@ -66,7 +66,6 @@ export default function Validator() {
           {chain && ` · round ${chain.gate.round.toLocaleString('en')}`}
         </p>
       </div>
-      <Governors />
       <form
         className="panel find"
         onSubmit={(e) => {
@@ -168,6 +167,7 @@ export default function Validator() {
           </Suspense>
         </aside>
       </div>
+      <Governors />
     </div>
   )
 }
