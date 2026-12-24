@@ -4,10 +4,11 @@ import '../../src/boot'
 import { setSession } from '../../src/session'
 
 Object.assign(globalThis, {
-  nupTestWallet(words: string) {
+  /** `as`: the rekeyed account these words sign for. */
+  nupTestWallet(words: string, as?: string) {
     const { addr, sk } = algosdk.mnemonicToSecretKey(words)
     setSession({
-      address: addr.toString(),
+      address: as ?? addr.toString(),
       wallet: 'test wallet',
       signer: async (txns, indexes) => txns.map((t, i) => (indexes.includes(i) ? t.signTxn(sk) : null)),
     })

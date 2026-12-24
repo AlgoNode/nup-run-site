@@ -121,7 +121,7 @@ export function FileAct({
 
 export interface Option<T> {
   value: T
-  title: string
+  title: ReactNode
   note: ReactNode
   disabled?: boolean
 }

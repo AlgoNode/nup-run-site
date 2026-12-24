@@ -124,6 +124,8 @@ export async function simulate(
       }),
     ],
     allowEmptySignatures: true,
+    // A rekeyed account: simulate with the key that signs for it now, as the wallet will.
+    fixSigners: true,
   })
   const res = await algod.simulateTransactions(req).do()
   const g = res.txnGroups[0]
@@ -188,9 +190,14 @@ export function eventDecoder(arc: { events?: EventJson[] }): (log: Uint8Array) =
 
 export const decodeEvent = eventDecoder(arc56 as unknown as { events?: EventJson[] })
 
-// Keep governance calls out of every wallet, request file and broadcast path, including mixed groups.
-// Validator bookings, cancellations and level changes are the only interactive gate calls.
-function validatorOnly(txns: algosdk.Transaction[]) {
+// The only gate calls that reach a wallet, a request file or the network, also inside mixed groups. Validators book,
+// cancel and set levels; the governor guide checks in, votes on releases, holds and pauses (nodeup/B146). Seats,
+// contract upgrades, install scripts and policy stay with goal on a trusted machine.
+const signable = [
+  ...['bookNative', 'bookReti', 'cancel', 'cancelReti', 'setLevel'],
+  ...['checkIn', 'approveRelease', 'reject', 'hold', 'pause'],
+]
+function signableOnly(txns: algosdk.Transaction[]) {
   for (const txn of txns) {
     const app = txn.applicationCall
     if (!app) continue
@@ -199,19 +206,19 @@ function validatorOnly(txns: algosdk.Transaction[]) {
     if (
       app.appIndex === BigInt(cfg.appId) &&
       arg &&
-      ['bookNative', 'bookReti', 'cancel', 'cancelReti', 'setLevel'].some((name) => {
+      signable.some((name) => {
         const selector = method(name)?.getSelector()
         return selector && hex(selector) === hex(arg)
       })
     )
       continue
-    throw new Error('Governance is read-only. Sign with goal on a trusted machine.')
+    throw new Error('This page does not sign this governance call. Use goal on a trusted machine.')
   }
 }
 
 /** goal's unsigned file: each transaction as a msgpack SignedTxn without a signature, concatenated. */
 export function exportUnsigned(txns: algosdk.Transaction[]): Uint8Array {
-  validatorOnly(txns)
+  signableOnly(txns)
   return concat(txns.map((txn) => algosdk.encodeMsgpack(new algosdk.SignedTransaction({ txn }))))
 }
 
@@ -255,7 +262,7 @@ export async function signWithWallet(
   mine: number[],
   presigned: (Uint8Array | null)[] = [],
 ): Promise<Uint8Array[]> {
-  validatorOnly(txns)
+  signableOnly(txns)
   const { address, signer } = getSession()
   if (!signer) throw new Error('connect a wallet first')
   if (!address || mine.some((i) => txns[i]?.sender.toString() !== address))
@@ -277,7 +284,7 @@ export interface Submitted {
 }
 
 export async function submit(signed: Uint8Array[]): Promise<Submitted> {
-  validatorOnly(
+  signableOnly(
     signed.flatMap((bytes) =>
       splitFile(bytes).map((part) => {
         const fields = decode(part, { useMap: true, intMode: IntMode.BIGINT }) as Map<string, unknown>
