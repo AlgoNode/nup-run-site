@@ -384,5 +384,12 @@ export function isSmall(node: Node, gate: Gate): boolean | null {
   return total * 1_000_000n < node.online * BigInt(gate.threshold)
 }
 
+/** "round N (about 24 Dec 2027)", at 2.8 seconds a round. */
+export function roundText(round: number | bigint, now: number): string {
+  const at = new Date(Date.now() + (Number(round) - now) * 2800)
+  const day = at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+  return `round ${round.toLocaleString('en')} (about ${day})`
+}
+
 export const shareText = (stake: bigint, online: bigint): string =>
   online === 0n ? '?' : `${(Number((stake * 1_000_000n) / online) / 10_000).toFixed(2)}%`

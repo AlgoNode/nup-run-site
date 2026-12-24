@@ -262,7 +262,8 @@ function ProposedBy({ p }: { p: ReleaseProposalRow }) {
   return (
     <li>
       {p.flags === null ? 'Manifest' : 'Bundle'} <code title={p.manifest}>{p.manifest.slice(0, 8)}…</code>{' '}
-      <Flags flags={p.flags} /> · {p.digests.length} digest
+      <Flags flags={p.flags} /> {p.replaced && <span className="badge">replaced, not in use</span>} · {p.digests.length}{' '}
+      digest
       {p.digests.length === 1 ? '' : 's'} ·{' '}
       {p.by ? (
         <>
@@ -270,7 +271,7 @@ function ProposedBy({ p }: { p: ReleaseProposalRow }) {
           {p.round?.toLocaleString('en')} {p.txid && <Tx id={p.txid} />}
         </>
       ) : (
-        <span className="hint">proposer not in the history read yet</span>
+        <span className="hint">proposer not loaded; scan older rounds to find it</span>
       )}
       {p.flags !== null && p.flags & BINARY_ONLY ? (
         <span className="hint">
@@ -280,6 +281,29 @@ function ProposedBy({ p }: { p: ReleaseProposalRow }) {
         </span>
       ) : null}
     </li>
+  )
+}
+
+export function Proposals({ list }: { list: ReleaseProposalRow[] }) {
+  const rows = (ps: ReleaseProposalRow[]) => (
+    <ul className="stale">
+      {ps.map((p) => (
+        <ProposedBy key={bundleId(p.manifest, p.flags)} p={p} />
+      ))}
+    </ul>
+  )
+  const current = list.filter((p) => !p.replaced)
+  const replaced = list.filter((p) => p.replaced)
+  return (
+    <>
+      {current.length > 0 && rows(current)}
+      {replaced.length > 0 && (
+        <details className="replaced">
+          <summary>Replaced proposals ({replaced.length})</summary>
+          {rows(replaced)}
+        </details>
+      )}
+    </>
   )
 }
 
@@ -295,13 +319,7 @@ function Version({ g, props }: { g: VersionGroup; props: PanelsProps }) {
           {g.source === 'manifest' && ' · version from the manifest (no proposal on chain)'}
         </span>
       </summary>
-      {g.proposals.length > 0 && (
-        <ul className="stale">
-          {g.proposals.map((p) => (
-            <ProposedBy key={bundleId(p.manifest, p.flags)} p={p} />
-          ))}
-        </ul>
-      )}
+      <Proposals list={g.proposals} />
       {g.digests.map((d) => (
         <div key={d.target}>
           <Digest d={d} props={props} />

@@ -1,6 +1,6 @@
 // What the chain says about one node: members and their grants, delegate B, the Réti assignment, and its booking.
 import { address, equal, hex, short } from '../chain'
-import { type Chain, isSmall, live, type Node, shareText } from './find'
+import { type Chain, isSmall, live, type Node, roundText, shareText } from './find'
 import { levelNames, permitKinds, smallMarker } from './layout'
 
 export function utcWindow(start: bigint, end: bigint): string {
@@ -28,16 +28,16 @@ export function NodeCard({ chain, node }: { chain: Chain; node: Node }) {
   return (
     <section className="panel">
       <h2>
-        {node.reti ? `Réti validator ${node.reti.validator} · node ${node.reti.node}` : 'Native node'} ·{' '}
-        {node.members.length} {node.reti ? 'pool' : 'participating'} account{node.members.length === 1 ? '' : 's'}{' '}
+        {node.reti ? `Réti validator ${node.reti.validator} · node ${node.reti.node}` : 'Your node'} ·{' '}
+        {node.members.length} {node.reti ? 'pool' : 'online'} account{node.members.length === 1 ? '' : 's'}{' '}
         {node.scopeOk ? (
-          <span className="badge">scope verified</span>
+          <span className="badge">accounts match</span>
         ) : (
-          <span className="badge bad">scope does not match these accounts</span>
+          <span className="badge bad">permission does not match these accounts</span>
         )}
       </h2>
       <p className="hint">
-        Delegate B: {node.delegate ? <code>{node.delegate}</code> : 'none (no grant for this gate)'}
+        Booking key: {node.delegate ? <code>{node.delegate}</code> : 'none (nobody has permission)'}
         {node.online > 0n &&
           ` · ${shareText(total, node.online)} of online stake${small === null ? '' : small ? ', small validator' : ''}`}
       </p>
@@ -52,9 +52,9 @@ export function NodeCard({ chain, node }: { chain: Chain; node: Node }) {
         <table>
           <thead>
             <tr>
-              <th>{node.reti ? 'Pool account' : 'Owner A'}</th>
+              <th>{node.reti ? 'Pool account' : 'Validator account'}</th>
               <th>Stake</th>
-              {!node.reti && <th>Grant</th>}
+              {!node.reti && <th>Permission</th>}
             </tr>
           </thead>
           <tbody>
@@ -74,10 +74,18 @@ export function NodeCard({ chain, node }: { chain: Chain; node: Node }) {
           </tbody>
         </table>
       </div>
-      {node.reti && <p className="hint">Grant from the Réti owner: {grantText(node.grants[0] ?? null, gate.round)}</p>}
+      {node.reti && (
+        <p className="hint">Permission from the Réti owner: {grantText(node.grants[0] ?? null, gate.round)}</p>
+      )}
       {p ? (
         <p className={stale.length ? 'notice' : 'ok'}>
-          Booked: <code title={hex(p.target)}>{hex(p.target).slice(0, 12)}…</code> · {utcWindow(p.start, p.end)} ·{' '}
+          Booked:{' '}
+          {release?.version ? (
+            <strong title={hex(p.target)}>Algorand {release.version}</strong>
+          ) : (
+            <code title={hex(p.target)}>{hex(p.target).slice(0, 12)}…</code>
+          )}{' '}
+          · {utcWindow(p.start, p.end)} ·{' '}
           {p.weight > smallMarker
             ? 'small-validator start'
             : `${(Number(p.weight) / 10_000).toFixed(2)}% of online stake reserved`}{' '}
@@ -86,7 +94,7 @@ export function NodeCard({ chain, node }: { chain: Chain; node: Node }) {
           {stale.length > 0 && ` · void: ${stale.join('; ')}`}
         </p>
       ) : (
-        <p className="hint">No booking for this node on gate {gate.id}.</p>
+        <p className="hint">No upgrade is booked.</p>
       )}
       {gate.tiers && (
         <p className="hint">
@@ -105,9 +113,9 @@ export function NodeCard({ chain, node }: { chain: Chain; node: Node }) {
                 ` · last automatic booking ${node.level.lastVersion} (cycle ${node.level.lastCycle})`}
             </>
           ) : (
-            'no level set (manual bookings only)'
+            'off, you book each upgrade yourself'
           )}
-          . Set or change it with <code>updater.sh set-level</code> on the node.
+          .
         </p>
       )}
     </section>
@@ -115,9 +123,9 @@ export function NodeCard({ chain, node }: { chain: Chain; node: Node }) {
 }
 
 function grantText(g: Node['grants'][number], round: number) {
-  if (!g) return <span className="bad">no grant</span>
+  if (!g) return <span className="bad">none</span>
   const id = address(g.id)
-  const state = !g.active ? 'revoked' : live(g, round) ? `active to round ${g.expiry.toLocaleString('en')}` : 'expired'
+  const state = !g.active ? 'ended' : live(g, round) ? `active to ${roundText(g.expiry, round)}` : 'expired'
   return (
     <span className={live(g, round) ? undefined : 'bad'}>
       <code title={id}>{short(id)}</code> · {state}

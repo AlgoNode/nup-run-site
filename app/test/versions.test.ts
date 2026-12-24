@@ -3,12 +3,15 @@
 // sessions (current and historical) by version", and "the version should be on chain".
 import { expect, test } from 'bun:test'
 import algosdk from 'algosdk'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { concat, hex, utf8 } from '../src/chain'
 import { type Ballot, decodeProposal, decodeReleaseBox } from '../src/contract'
 import arc from '../src/generated/Updater.arc56.json'
 import type { GateBoxes } from '../src/read/boxes'
 import { derive, makeAbi } from '../src/read/history'
 import type { Labels } from '../src/read/manifest'
+import { Proposals } from '../src/read/Panels'
 import { byVersion } from '../src/read/versions'
 import { calls, itob } from './calls'
 
@@ -166,4 +169,60 @@ test('one manifest, two bundles: each flags value is its own proposal, and a vot
   const t1 = g?.digests.filter((x) => x.target === hex(T1)).map((x) => [x.flags, x.state, x.tally?.approvals])
   expect(t1).toContainEqual([3, 'open', [0]])
   expect(t1?.find(([f]) => f === 0)?.[2] ?? []).toEqual([])
+})
+
+// 5.1.2 on mainnet: proposed as a consensus upgrade, then proposed and approved again without the flag.
+test('a proposal is replaced only when all its binaries are approved with other flags and no current ballot is for it', () => {
+  const s = seats as [string, string, string, string, string]
+  const old = ballot('approveRelease', 2n, T1, M1, Uint8Array.of(2))
+  const model = derive(
+    [
+      proposed(s[0], 0, [5, 1, 2], M1, [T1, T2], 0),
+      call(s[1], 'reject', [2n, T1, M1, 2], [event('Rejected', [2n, 1n, T1, M1, 2])]),
+      call(s[0], 'approveRelease', [2n, T1, M1, 2], [event('Vote', [2n, 0n, old])]),
+    ],
+    makeAbi(arc),
+  )
+  const release = (target: Uint8Array, manifest: Uint8Array, flags: number) =>
+    decodeReleaseBox(
+      concat([utf8('t'), target]),
+      concat([d(0xee), manifest, Uint8Array.of(flags), ...[5n, 1n, 2n, 1n].map(itob)]),
+    )
+  const run = (
+    releases: ReturnType<typeof release>[],
+    ballots: (Ballot | null)[] = [null, null, null, null, null],
+    sequence = 2n,
+  ) => {
+    const boxes: GateBoxes = {
+      releases: releases.filter((r) => r !== null),
+      proposals: [box(M1, [5, 1, 2], [T1, T2], 0), box(M1, [5, 1, 2], [T1, T2], 2)].filter((p) => p !== null),
+      holds: new Map(),
+      calendar: null,
+      early: new Map(),
+    }
+    const [g] = byVersion(model, boxes, new Map(), { ballots, sequence, round: 10 }).versions
+    return g?.proposals ?? []
+  }
+  const flags = (ps: ReturnType<typeof run>) => ps.filter((p) => p.replaced).map((p) => p.flags)
+  const both = [release(T1, M1, 0), release(T2, M1, 0)]
+  const vote = (kind: Ballot['kind'], hash: Uint8Array) => [{ kind, hash: hex(hash) }, null, null, null, null]
+  expect(flags(run(both))).toEqual([2])
+  expect(flags(run([]))).toEqual([])
+  expect(flags(run([release(T1, M1, 0)]))).toEqual([]) // T2 is not decided
+  expect(flags(run([release(T1, M1, 0), release(T2, M1, 2)]))).toEqual([]) // T2 uses the old flags
+  expect(flags(run([release(T1, M2, 0), release(T2, M2, 0)]))).toEqual([]) // another manifest
+  expect(flags(run(both, vote('approve', old)))).toEqual([]) // under vote now
+  expect(flags(run(both, vote('reject', old)))).toEqual([])
+  expect(flags(run(both, vote('approve', old), 3n))).toEqual([2]) // that vote is stale
+  expect(flags(run(both, vote('approve', d(0x77))))).toEqual([]) // a ballot the history can't name
+
+  const html = renderToStaticMarkup(createElement(Proposals, { list: run(both) }))
+  const [current = '', folded = ''] = html.split('<details class="replaced">')
+  expect(current).toContain('no flags')
+  expect(current).not.toContain('consensus upgrade')
+  expect(folded).toStartWith('<summary>Replaced proposals (1)</summary>')
+  expect(folded).toContain('consensus upgrade')
+  expect(folded).toContain('replaced, not in use')
+  expect(folded).toContain('proposer not loaded; scan older rounds to find it')
+  expect(renderToStaticMarkup(createElement(Proposals, { list: run([]) }))).not.toContain('Replaced')
 })
