@@ -123,6 +123,7 @@ export function PayStep({ req, progress }: { req: Saved; progress: Progress }) {
   const session = useSession()
   const [saved, setSaved] = useState(false)
   const [qr, setQr] = useState<string | null>(null)
+  const [returned, setReturned] = useState(false)
   const ending = req.kind === 1
   const settleBy = lastSettleRound(req)
   const pay = useCallback(
@@ -154,15 +155,18 @@ export function PayStep({ req, progress }: { req: Saved; progress: Progress }) {
   if (state?.state === 'ended')
     return (
       <>
-        <p className="notice">
-          {state.refund
-            ? 'The time to finish this request has run out. If you paid, you can get the money back now.'
-            : 'This request is finished: its permission was used up, ended or has expired.'}
+        <p className={returned ? 'ok' : 'notice'}>
+          {returned
+            ? 'The money is back in your validator account. You can delete the request file.'
+            : state.refund
+              ? 'The time to finish this request has run out. If you paid, you can get the money back now.'
+              : 'This request is finished: its permission was used up, ended or has expired.'}
         </p>
         {state.refund && escrow && (
           <TxFlow
             file={`refund-${req.escrow}`}
             build={refund}
+            onDone={() => setReturned(true)}
             submitAs={{
               label: 'Return the money',
               note: 'Sends everything back to your validator account, less a 0.001 ALGO fee. No wallet is needed.',

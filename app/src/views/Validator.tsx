@@ -5,7 +5,7 @@ import { short } from '../chain'
 import { cfg } from '../config'
 import { useSession } from '../session'
 import { Act, HowItWorks, Trouble } from '../ui/Guide'
-import { type Chain, findNodes, type Node, readChain } from '../validator/find'
+import { type Chain, findNodes, live, type Node, readChain } from '../validator/find'
 import { Governors } from '../validator/GovernorsPanel'
 import { NodeCard } from '../validator/NodeCard'
 import { liveSource } from '../validator/source'
@@ -86,13 +86,17 @@ export default function Validator() {
       ? typed
       : (address ?? undefined)
   const gate = chain?.gate
+  const partial = !!chain?.grants.some((g) => (g.owner === typed || g.delegate === typed) && live(g, chain.gate.round))
   const drivable = gate?.program.kind === 'current' && gate.registryPinned !== 'unknown'
 
   /** Reads the account's node again, then opens the next guide for it, or shows the node. */
-  const next = async (account: string, name?: GuideName) => {
+  const next = async (account: string, name?: GuideName, at?: { delegate: string; node?: number }) => {
     setQuery(account)
     const r = await find(account)
-    const same = r?.nodes.find((n) => node && n.delegate === node.delegate) ?? r?.nodes.find((n) => n.scopeOk)
+    const same = at
+      ? r?.nodes.find((n) => n.scopeOk && n.delegate === at.delegate && n.reti?.node === at.node)
+      : (r?.nodes.find((n) => node && n.delegate === node.delegate) ?? r?.nodes.find((n) => n.scopeOk))
+    if (at && r && same) setPick(r.nodes.indexOf(same))
     if (name === 'setup') open('setup', null, null)
     else if (r && same && name) open(name, r.chain, same)
     else close()
@@ -110,7 +114,7 @@ export default function Validator() {
     const key = `${name}-${c?.gate.round ?? 0}`
     return (
       <Suspense fallback={<p className="hint">Loading…</p>}>
-        {name === 'setup' && <SetupGuide owner={owner} onClose={close} onNext={(a, x) => void next(a, x)} />}
+        {name === 'setup' && <SetupGuide owner={owner} onClose={close} onNext={(a, x, at) => void next(a, x, at)} />}
         {name === 'resume' && <ResumeGuide onClose={close} onNext={(a) => void next(a)} />}
         {props && name === 'book' && <BookGuide key={key} {...props} />}
         {props && name === 'auto' && <AutoGuide key={key} {...props} />}
@@ -220,7 +224,9 @@ export default function Validator() {
       {error && <p className="notice">{error}</p>}
       {nodes && nodes.length === 0 && (
         <p className="notice">
-          Nothing is set up for {query.trim()}. Check the address, or choose "Set up upgrades" above.
+          {partial
+            ? `${query.trim()} has a permission, but not for a node this search can show. For a Réti node, type the Réti validator number. If several accounts run on the node, each of them must give the permission first.`
+            : `Nothing is set up for ${query.trim()}. Check the address, or choose "Set up upgrades" above.`}
         </p>
       )}
       {nodes && nodes.length > 1 && (

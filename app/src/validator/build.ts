@@ -25,7 +25,7 @@ import {
   permitDeposit,
   receiptKey,
   retiValidatorKey,
-  smallMarker,
+  weightText,
 } from './layout'
 
 export interface BookingInput {
@@ -443,7 +443,5 @@ export function cancelInput(chain: Chain, node: Node, sender: string, minFee: nu
 export function windowText(start: bigint, end: bigint, weight: bigint): string {
   const f = (s: bigint) => new Date(Number(s) * 1000).toISOString().slice(11, 16)
   const day = new Date(Number(start) * 1000).toISOString().slice(0, 10)
-  const kind =
-    weight > smallMarker ? 'small-validator start' : `${(Number(weight) / 10_000).toFixed(2)}% of online stake reserved`
-  return `${day} ${f(start)}–${f(end)} UTC · ${kind}`
+  return `${day} ${f(start)}–${f(end)} UTC · ${weightText(weight)}`
 }

@@ -109,7 +109,7 @@ export interface Permit {
   membersHash: Uint8Array
   start: bigint
   end: bigint
-  /** Millionths of online stake; above 1,000,000 marks a small-validator start (1,000,000 + threshold). */
+  /** Millionths of online stake; 1,000,000 marks a node under 30,000 ALGO, above it a small-validator start (1,000,000 + threshold). */
   weight: bigint
   delegate: string
   grants: Uint8Array[]
@@ -119,6 +119,13 @@ export interface Permit {
 }
 
 export const smallMarker = 1_000_000n
+/** What a booking holds in the calendar. The marker itself means under 30,000 ALGO online: it starts at once. */
+export const weightText = (weight: bigint): string =>
+  weight === smallMarker
+    ? 'under 30,000 ALGO online, no stake reserved'
+    : weight > smallMarker
+      ? 'small-validator start'
+      : `${(Number(weight) / 10_000).toFixed(2)}% of online stake reserved`
 
 /**
  * Native permit: 200 + 32 × members bytes, Réti permit 288; release-tiers programs add the kind byte at 112 after the

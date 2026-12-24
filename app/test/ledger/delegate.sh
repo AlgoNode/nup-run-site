@@ -29,6 +29,10 @@ algocfg set -d "$ALGORAND_DATA" -p EnableDeveloperAPI -v true
   /^goal network start/a touch "$ALGORAND_DATA/algod.token"
   /^make_request 0 "$delegate" 900 "$scope"$/,$d
 ' tests/delegation-registry.sh
+# Two more online accounts on the node, 12,000 ALGO each: together a small validator.
+sed -i 's/"Stake":99.5,"Online":true}/"Stake":99.49976,"Online":true},{"Name":"Small1","Stake":0.00012,"Online":true},{"Name":"Small2","Stake":0.00012,"Online":true}/
+  s/{"Name":"Validator","ParticipationOnly":false}/&,{"Name":"Small1","ParticipationOnly":false},{"Name":"Small2","ParticipationOnly":false}/' \
+  tests/delegation-registry.sh
 # Reuse the release's native and Réti setup. The SPA provides the booking and level groups.
 sed -n '/^assign_pool() {/,/^reti_grant=/p' tests/unsigned-booking.sh > tests/pool.sh
 cat >> tests/delegation-registry.sh <<'SCRIPT'
@@ -39,6 +43,7 @@ delegation=$app
 private_grant "$owner" "$grant_delegate" "$scope" >/dev/null
 source "$root/tests/pool.sh"
 printf '%s\n' "gate=$gate" "registry=$app" "reti=$reti" "owner=$owner" "delegate=$grant_delegate" > "$lab/env"
+for n in 1 2; do jq -r --arg n "$n" '.alloc[]|select(.comment=="Small"+$n)|"small\($n)=\(.addr)"' "$ALGORAND_DATA/genesis.json"; done >> "$lab/env"
 TMPDIR="$lab" NUP_ALGOD="http://$endpoint" bun "$NUP_E2E" "$lab/env" < "$lab/test-only.words"
 SCRIPT
 NUP_E2E="${NUP_E2E:-$here/booking-e2e.ts}" bash tests/delegation-registry.sh
