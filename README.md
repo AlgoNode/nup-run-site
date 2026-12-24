@@ -26,7 +26,7 @@ Build with `./build.sh mainnet out` (also requires Python 3 and Bun). Verify the
 
 Governance and attestations are read-only, including in the offline copy. Use the signed NodeUp checkout and the goal commands in docs/GOVERNANCE.md. Never use an admin or attester wallet with this site, including cached versions. The [Validator view](https://nup.run/#/validator) supports bookings, cancellations and automatic upgrade preferences on the pinned gate. Connect your Ed25519 delegate in Pera, find a native node by its delegate or a Réti node by validator ID, then choose a release, set a level or decline a digest. The app builds the transactions locally from fresh chain data and simulates them for review before requesting signatures. Verify the validator platform, grants and digest against your node and the fees and deposit in the wallet. Never enter your delegate words into the site.
 
-Run `cd app && bash test/ledger/delegate.sh /path/to/nodeup` on Linux with the v0.5.14 Git tag and private-ledger test dependencies available (in its own PID namespace, see the script). This checks a freshly generated installer delegate against a disposable ledger. It substitutes a local Ed25519 signer for the phone and exercises both native and Réti flows.
+Run `cd app && bash test/ledger/delegate.sh /path/to/nodeup` on Linux with the v0.5.14 Git tag and private-ledger test dependencies available (in its own PID namespace, see the script). This checks a freshly generated installer delegate against a disposable ledger. It substitutes a local Ed25519 signer for the phone and exercises both native and Réti flows. Set `NUP_E2E` to `guides-e2e.ts` or `guides-cases-e2e.ts` in `app/test/ledger/` to drive every Validator guide in a real browser.
 
 ## The app
 

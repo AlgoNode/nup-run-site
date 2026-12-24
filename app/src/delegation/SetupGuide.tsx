@@ -57,7 +57,8 @@ export default function SetupGuide({
   owner?: string
   onClose: () => void
   /** Setup is done: find this account's node again, and open a guide for it. */
-  onNext: (account: string, guide?: 'book' | 'auto') => void
+  /** `query` finds the node just set up: its booking key, or its Réti validator number. */
+  onNext: (query: string, guide: 'book' | 'auto' | undefined, at: { delegate: string; node?: number }) => void
 }) {
   const session = useSession()
   const [step, setStep] = useState<Step>('how')
@@ -153,6 +154,10 @@ export default function SetupGuide({
       setBusy(null)
     }
   }
+  const leave = (r: Saved, guide?: 'book' | 'auto') =>
+    node === 'reti'
+      ? onNext(String(Number(reti.validator)), guide, { delegate: r.delegate, node: Number(reti.node) })
+      : onNext(r.delegate, guide, { delegate: r.delegate })
   const edited = () => {
     setDuplicate(false)
     setOffline(false)
@@ -620,12 +625,12 @@ export default function SetupGuide({
                   primary
                   label="Book an upgrade"
                   note="You choose the version and the time, each time."
-                  onClick={() => onNext(req.delegate, 'book')}
+                  onClick={() => leave(req, 'book')}
                 />
                 <Act
                   label="Automatic upgrades"
                   note="Approved versions may be booked without asking you."
-                  onClick={() => onNext(req.delegate, 'auto')}
+                  onClick={() => leave(req, 'auto')}
                 />
               </div>
             </>
@@ -636,7 +641,7 @@ export default function SetupGuide({
               note="Keep it with your backups, in case you did not save it before."
               onClick={() => saveRequest(req)}
             />
-            <Act label="Show my node" note="The permission and any booking." onClick={() => onNext(req.delegate)} />
+            <Act label="Show my node" note="The permission and any booking." onClick={() => leave(req)} />
           </div>
           <Trouble
             title="Keep in mind"

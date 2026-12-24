@@ -18,6 +18,7 @@ import {
   publicKey,
   receiptKey,
   retiScope,
+  weightText,
 } from '../src/validator/layout'
 import type { Source } from '../src/validator/source'
 
@@ -199,3 +200,9 @@ test.skipIf(!process.env.NUP_DEV_RELEASE)(
     ).toBe(hex(free.target))
   },
 )
+
+test('a booking under 30,000 ALGO reserves nothing; it is not 100% of the stake', () => {
+  expect(weightText(1_000_000n)).toBe('under 30,000 ALGO online, no stake reserved')
+  expect(weightText(1_010_000n)).toBe('small-validator start')
+  expect(weightText(5_000n)).toBe('0.50% of online stake reserved')
+})

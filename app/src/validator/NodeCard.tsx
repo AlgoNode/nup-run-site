@@ -1,7 +1,7 @@
 // What the chain says about one node: members and their grants, delegate B, the Réti assignment, and its booking.
 import { address, equal, hex, short } from '../chain'
 import { type Chain, isSmall, live, type Node, roundText, shareText } from './find'
-import { levelNames, permitKinds, smallMarker } from './layout'
+import { levelNames, permitKinds, weightText } from './layout'
 
 export function utcWindow(start: bigint, end: bigint): string {
   const d = (s: bigint) => new Date(Number(s) * 1000)
@@ -85,11 +85,7 @@ export function NodeCard({ chain, node }: { chain: Chain; node: Node }) {
           ) : (
             <code title={hex(p.target)}>{hex(p.target).slice(0, 12)}…</code>
           )}{' '}
-          · {utcWindow(p.start, p.end)} ·{' '}
-          {p.weight > smallMarker
-            ? 'small-validator start'
-            : `${(Number(p.weight) / 10_000).toFixed(2)}% of online stake reserved`}{' '}
-          · booking expires round {p.until.toLocaleString('en')}
+          · {utcWindow(p.start, p.end)} · {weightText(p.weight)} · booking expires round {p.until.toLocaleString('en')}
           {p.kind !== null && ` · ${permitKinds[p.kind] ?? `kind ${p.kind}`} booking`}
           {stale.length > 0 && ` · void: ${stale.join('; ')}`}
         </p>
