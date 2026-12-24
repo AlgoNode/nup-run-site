@@ -119,7 +119,7 @@ footer { padding: 1rem 0 1.25rem; }
 .bad { color: var(--nu-danger); }
 .led { display: inline-block; width: .55rem; height: .55rem; border-radius: 50%; background: var(--nu-success); margin-right: .45rem; }
 .led.paused { background: var(--nu-danger); }
-.notice { padding: .75rem 1rem; border: 1px solid var(--nu-warn); border-radius: 10px; color: var(--nu-fg); font-size: var(--text-secondary); }
+.notice { padding: .75rem 1rem; border: 1px solid var(--nu-warn); border-radius: 10px; color: var(--nu-fg); font-size: var(--text-secondary); overflow-wrap: anywhere; }
 .dialog-backdrop { position: fixed; inset: 0; background: #0009; }
 .dialog { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(26rem, calc(100vw - 2rem)); background: var(--nu-panel); border: 1px solid var(--nu-border); border-radius: 14px; box-shadow: var(--nu-shadow); padding: 1.25rem; display: flex; flex-direction: column; gap: .75rem; }
 .dialog h2 { margin: 0; font-size: var(--text-title); }
