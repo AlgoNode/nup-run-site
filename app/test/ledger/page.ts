@@ -124,7 +124,7 @@ export const js = async (expression: string) => {
 }
 export const size = (width: number, height = 900) =>
   cmd('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
-export const text = () => js('document.querySelector("#app").innerText') as Promise<string>
+export const text = () => js('document.querySelector("#app")?.innerText ?? ""') as Promise<string>
 export async function until(what: string, f: () => Promise<unknown>) {
   for (let i = 0; i < 60; i++) {
     if (await f()) return

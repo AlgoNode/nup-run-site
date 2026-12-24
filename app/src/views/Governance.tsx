@@ -3,7 +3,7 @@
 // State and boxes are plain REST reads; history (algosdk, msgpack blocks) loads in its own chunk after the status
 // renders.
 import { Dialog } from '@base-ui/react/dialog'
-import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, type ReactNode, type RefObject, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { type AppParams, application, hex, status } from '../chain'
 import { cfg } from '../config'
 import {
@@ -34,6 +34,9 @@ import {
 import { ballotStatus } from '../read/tally'
 import { byVersion } from '../read/versions'
 import { useSession } from '../session'
+import { Act } from '../ui/Guide'
+
+const GovGuide = lazy(() => import('../gov/GovGuide'))
 
 interface Read {
   round: number
@@ -211,6 +214,13 @@ export default function Governance() {
   const { read, boxes, error } = useGate(proposed)
   const { address } = useSession()
   const [openedAt, setOpenedAt] = useState<number | null>(null)
+  const [guide, setGuide] = useState(false)
+  // The browser's Back button leaves the guide, not the page.
+  useEffect(() => {
+    const leave = () => setGuide(false)
+    addEventListener('popstate', leave)
+    return () => removeEventListener('popstate', leave)
+  }, [])
   if (read && openedAt === null) setOpenedAt(read.round)
   const { history, scan } = useHistory(openedAt)
   const model = history?.model
@@ -257,6 +267,20 @@ export default function Governance() {
     round,
     ...(early && { early: { threshold: earlyThreshold, generation: attesters } }),
   })
+  if (guide)
+    return (
+      <Suspense fallback={<p className="hint">Loading…</p>}>
+        <GovGuide
+          state={state}
+          boxes={boxes}
+          round={round}
+          onClose={() => {
+            setGuide(false)
+            scrollTo({ top: 0 })
+          }}
+        />
+      </Suspense>
+    )
   const panels: PanelsProps = { seats: state.seats, ballots, sequence, round, history, labels, grouped, onScan: scan }
   return (
     <div className="view">
@@ -274,6 +298,21 @@ export default function Governance() {
             ? `This gate runs the ${program.name} program. This page drives NodeUp ${cfg.updater}'s program, so it shows the gate read-only.`
             : `This gate runs a program that NodeUp ${cfg.updater} does not pin (sha256 ${program.hash.slice(0, 16)}…). Read-only.`}
         </p>
+      )}
+      {program.kind === 'current' && hasMethod('checkIn') && (
+        <section className="panel acts">
+          <h2>Are you a governor?</h2>
+          <Act
+            primary
+            label="Start the governor guide"
+            note="Check in, vote, ask for more time or stop installations. It explains each step, then you sign in Pera or Lute, or with goal on your own computer."
+            onClick={() => {
+              window.history.pushState(null, '', location.hash)
+              setGuide(true)
+            }}
+          />
+          <p className="hint">Attester keys and all other decisions stay with goal: never connect them here.</p>
+        </section>
       )}
       <section className="stats" aria-label="Status">
         <div className="stat">
@@ -392,10 +431,6 @@ export default function Governance() {
           </p>
         )}
       </section>
-      <p className="notice">
-        Governance is read-only. Use goal on a trusted machine to review and sign proposals and votes. Never connect an
-        admin or attester key to this site.
-      </p>
       <Versions {...panels} />
       <OpenProposals {...panels} />
       {tiers && (

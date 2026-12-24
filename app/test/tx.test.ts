@@ -1,5 +1,5 @@
 // The shared transaction layer against the live mainnet gate 3814814814: a seat's withdrawVote simulates with an empty
-// signature (no keys needed), governance signing and export are refused, and unknown methods are refused.
+// signature (no keys needed), signing and export of calls outside the guides are refused, and unknown methods are refused.
 import { expect, test } from 'bun:test'
 import algosdk from 'algosdk'
 import { setSession } from '../src/session'
@@ -13,7 +13,7 @@ test('methods come from the release ARC-56', () => {
   expect(method('noSuchMethod')).toBeNull()
 })
 
-test('governance cannot be exported, signed or broadcast', async () => {
+test('a governance call outside the governor guide cannot be exported, signed or broadcast', async () => {
   const sp = {
     fee: 0n,
     minFee: 1000n,
@@ -23,11 +23,14 @@ test('governance cannot be exported, signed or broadcast', async () => {
     genesisHash: new Uint8Array(32),
     flatFee: true,
   }
-  const t = call({ method: 'withdrawVote', args: [1n], sender: seat0 }, sp)
-  expect(() => exportUnsigned([t])).toThrow('read-only')
-  await expect(signWithWallet([t], [0])).rejects.toThrow('read-only')
+  const refused = 'does not sign this governance call'
+  const t = call({ method: 'rotateGuardian', args: [1n, seat0], sender: seat0 }, sp)
+  expect(() => exportUnsigned([t])).toThrow(refused)
+  await expect(signWithWallet([t], [0])).rejects.toThrow(refused)
+  // Also behind a call the guide may sign.
+  expect(() => exportUnsigned([call({ method: 'checkIn', args: [], sender: seat0 }, sp), t])).toThrow(refused)
   const file = algosdk.encodeMsgpack(new algosdk.SignedTransaction({ txn: t }))
-  await expect(submit([file])).rejects.toThrow('read-only')
+  await expect(submit([file])).rejects.toThrow(refused)
 })
 
 test.skipIf(!live)('a seat withdrawVote simulates on the mainnet gate', async () => {

@@ -194,6 +194,10 @@ fieldset.field label { display: inline-flex; gap: .35rem; align-items: center; }
 .hours progress { width: 100%; height: .3rem; accent-color: var(--nu-accent); }
 .check { display: flex; gap: .5rem; align-items: flex-start; margin: .75rem 0; color: var(--nu-muted); font-size: var(--text-secondary); }
 
+/* A command with its Copy button beside it, in the governor guide (B146). */
+.cmd { display: flex; align-items: flex-start; gap: .5rem; padding: .5rem; border: 1px solid var(--nu-border); border-radius: 10px; background: var(--nu-panel); }
+.cmd pre { flex: 1; min-width: 0; margin: 0; padding: .35rem; overflow-x: auto; overflow-wrap: normal; }
+.choice strong .badge { margin-left: .4rem; color: var(--nu-accent-fg); font-size: var(--text-label); }
 /* Validator guides (B144): one question per step, each button beside its explanation. */
 .guide, .guide-step { display: grid; gap: 1.1rem; }
 .guide { max-width: 48rem; margin: 0 auto; }
