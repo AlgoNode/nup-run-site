@@ -14,6 +14,7 @@ import {
   simulate,
   submit,
 } from '../tx'
+import { Act, Facts, FileAct } from './Guide'
 
 export interface Built {
   txns: algosdk.Transaction[]
@@ -23,17 +24,22 @@ export interface Built {
   presigned?: (Uint8Array | null)[]
   /** What the group does, in plain rows shown above the buttons. */
   summary: [string, ReactNode][]
+  /** The same in everyday words. When given, it is shown and the exact rows fold away. */
+  plain?: [string, ReactNode][]
 }
 
 export function TxFlow({
   build,
   file,
+  submitAs = { label: 'Submit', note: 'Sends it to the network. No wallet is needed.' },
   onDone,
 }: {
   /** Builds the group from current chain state; called again on "Check again". */
   build: () => Promise<Built>
   /** Download name stem, e.g. "approve-release". */
   file: string
+  /** The button of a group the page can send without a wallet. */
+  submitAs?: { label: string; note: string }
   onDone?: (s: Submitted, events: DecodedEvent[]) => void
 }) {
   const session = useSession()
@@ -82,39 +88,56 @@ export function TxFlow({
       .finally(() => setBusy(null))
   }
 
+  const signer = built?.txns[mine[0] ?? 0]?.sender.toString()
+  const rows = built && (
+    <dl className="summary">
+      {built.summary.map(([k, v]) => (
+        <div key={k}>
+          <dt>{k}</dt>
+          <dd>{v}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+
   return (
     <div className="txflow">
-      {built && (
-        <dl className="summary">
-          {built.summary.map(([k, v]) => (
-            <div key={k}>
-              <dt>{k}</dt>
-              <dd>{v}</dd>
-            </div>
-          ))}
-        </dl>
+      {built?.plain ? (
+        <>
+          <Facts rows={built.plain} />
+          <details className="exact">
+            <summary>Exact transaction details</summary>
+            {rows}
+          </details>
+        </>
+      ) : (
+        rows
       )}
       {sim &&
         (sim.ok ? (
-          <p className="ok">
-            Simulation passed{sim.events.length ? `: ${sim.events.map((e) => e.name).join(', ')}` : ''}.
-          </p>
+          <p className="ok">Test passed: the network would accept this. Nothing has been sent yet.</p>
         ) : (
-          <p className="bad">Simulation refused: {sim.failure}</p>
+          <p className="bad">The test failed, so this cannot be sent: {sim.failure}</p>
         ))}
-      {wrongAccount && <p className="notice">Connect the signing account shown above.</p>}
+      {built && !done && !presignedOnly && (!session.signer || wrongAccount) && (
+        <p className="notice">
+          {session.signer ? 'Your wallet is connected with another account. Connect ' : 'To sign here, connect '}
+          <code>{signer}</code> with the wallet button at the top of the page.
+        </p>
+      )}
       {error && <p className="bad">{error}</p>}
       {done ? (
         <p className="ok">
           Confirmed in round {done.round.toLocaleString('en')} · <code>{done.txid}</code>
         </p>
       ) : (
-        <div className="actions">
-          {presignedOnly && (
+        <div className="acts">
+          {presignedOnly ? (
             // Every member is already signed (LogicSig): nothing for a wallet or a file to sign.
-            <button
-              type="button"
-              className="btn btn-primary"
+            <Act
+              primary
+              label={submitAs.label}
+              note={submitAs.note}
               disabled={!sim?.ok || !!busy}
               onClick={() =>
                 // Rebuilt at the click: a LogicSig group's short validity window may have passed since review.
@@ -124,51 +147,44 @@ export function TxFlow({
                   return fresh.presigned as Uint8Array[]
                 })
               }
-            >
-              Submit
-            </button>
-          )}
-          <button
-            type="button"
-            className="btn btn-primary"
-            hidden={presignedOnly}
-            disabled={!sim?.ok || !!busy || !session.signer || wrongAccount}
-            title={session.signer ? undefined : 'Connect a wallet first'}
-            onClick={() =>
-              built && run('Waiting for the wallet', () => signWithWallet(built.txns, mine, built.presigned))
-            }
-          >
-            Sign in {session.wallet ?? 'wallet'}
-          </button>
-          <button
-            type="button"
-            className="btn"
-            hidden={presignedOnly}
-            disabled={!built || !!busy}
-            onClick={() => built && download(`${file}.txn`, exportUnsigned(built.txns))}
-          >
-            Download unsigned
-          </button>
-          <label className="btn" hidden={presignedOnly}>
-            Upload signed
-            <input
-              type="file"
-              hidden
-              disabled={!built || !sim?.ok || !!busy}
-              onChange={(ev) => {
-                const f = ev.target.files?.[0]
-                ev.target.value = ''
-                if (f && built)
-                  run('Submitting', async () => {
-                    const signed = importSigned(new Uint8Array(await f.arrayBuffer()), built.txns)
-                    return signed
-                  })
-              }}
             />
-          </label>
-          <button type="button" className="btn" disabled={!!busy} onClick={() => setNonce((n) => n + 1)}>
-            Check again
-          </button>
+          ) : (
+            <Act
+              primary
+              label={`Sign in ${session.wallet ?? 'wallet'}`}
+              note="Opens your wallet, where you check and approve it. Then it is sent."
+              disabled={!sim?.ok || !!busy || !session.signer || wrongAccount}
+              onClick={() =>
+                built && run('Waiting for the wallet', () => signWithWallet(built.txns, mine, built.presigned))
+              }
+            />
+          )}
+          <Act
+            label="Test again"
+            note="Reads the chain again and repeats the test. Use it if you waited a while or the test failed."
+            disabled={!!busy}
+            onClick={() => setNonce((n) => n + 1)}
+          />
+          {!presignedOnly && (
+            <details className="exact">
+              <summary>Sign on another computer instead</summary>
+              <Act
+                label="Download unsigned"
+                note="Saves a file for goal clerk sign or algokey. It holds no keys."
+                disabled={!built || !!busy}
+                onClick={() => built && download(`${file}.txn`, exportUnsigned(built.txns))}
+              />
+              <FileAct
+                label="Upload signed"
+                note="Checks that the signed file matches this request, then sends it."
+                disabled={!built || !sim?.ok || !!busy}
+                onFile={(f) =>
+                  built &&
+                  run('Submitting', async () => importSigned(new Uint8Array(await f.arrayBuffer()), built.txns))
+                }
+              />
+            </details>
+          )}
         </div>
       )}
       {busy && <p className="hint">{busy}…</p>}

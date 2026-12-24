@@ -30,5 +30,6 @@ export function useSession(): Session {
       return () => listeners.delete(l)
     },
     () => state,
+    () => state,
   )
 }

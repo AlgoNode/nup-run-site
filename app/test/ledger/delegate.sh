@@ -24,7 +24,8 @@ enroll_mnemonic_out=$lab/test-only.words
 select_delegation_address > "$lab/test-only.address"
 SCRIPT
 sed -i '
-  /^goal network start/i algocfg set -d "$ALGORAND_DATA" -p DisableAPIAuth -v true
+  /^goal network start/i algocfg set -d "$ALGORAND_DATA" -p DisableAPIAuth -v true\
+algocfg set -d "$ALGORAND_DATA" -p EnableDeveloperAPI -v true
   /^goal network start/a touch "$ALGORAND_DATA/algod.token"
   /^make_request 0 "$delegate" 900 "$scope"$/,$d
 ' tests/delegation-registry.sh
@@ -40,4 +41,4 @@ source "$root/tests/pool.sh"
 printf '%s\n' "gate=$gate" "registry=$app" "reti=$reti" "owner=$owner" "delegate=$grant_delegate" > "$lab/env"
 TMPDIR="$lab" NUP_ALGOD="http://$endpoint" bun "$NUP_E2E" "$lab/env" < "$lab/test-only.words"
 SCRIPT
-NUP_E2E="$here/booking-e2e.ts" bash tests/delegation-registry.sh
+NUP_E2E="${NUP_E2E:-$here/booking-e2e.ts}" bash tests/delegation-registry.sh
