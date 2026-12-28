@@ -9,6 +9,6 @@
   registry: '3817328145',
   reti: '2714516089',
   mirror: 'https://nup.run/m',
-  updater: '0.5.14',
+  updater: '0.5.15',
   local: false,
 }
