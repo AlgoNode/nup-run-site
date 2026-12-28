@@ -2,7 +2,7 @@
 
 The static site at [nup.run](https://nup.run): one-line installers for [NodeUp](https://github.com/AlgoNode/nodely-updater), the Nodely updater for Algorand validators.
 
-nup.run serves Algorand mainnet: gate `3814814814` (NodeUp format 5) and NodeUp v0.5.14, pinned in `networks/mainnet.env`. Testnet is no longer built or deployed.
+nup.run serves Algorand mainnet: gate `3814814814` (NodeUp format 5) and NodeUp v0.5.15, pinned in `networks/mainnet.env`. Testnet is no longer built or deployed.
 
 ## Verified install on mainnet
 
@@ -15,10 +15,10 @@ Mainnet has no separate installer registry. The verified command on each tab run
 Start from an independently trusted checkout of this repository, with the pinned release public key. From a Linux machine with Git, GnuPG, GNU tar, patch and coreutils, fetch both repositories' signed tags. Run this command locally for each candidate.
 
 ```bash
-./verify-installers.sh mainnet "$SIGNED_SITE_TAG" ../nodeup v0.5.14
+./verify-installers.sh mainnet "$SIGNED_SITE_TAG" ../nodeup v0.5.15
 ```
 
-It verifies both annotated tag names and signatures against B13C12D9898E128C1136B022931AB1B112491E63, recreates the NodeUp archive, verifies its detached release checksum signature and prints the two dispatcher SHA-256 values. The checksums can be cached in `.cache/v0.5.14/` (the pinned `UPDATER_VERSION`). A different compression toolchain that changes the archive bytes will fail verification. The site tag binds a security backport to v0.5.8 only. Later releases must include the digest and signature checks themselves.
+It verifies both annotated tag names and signatures against B13C12D9898E128C1136B022931AB1B112491E63, recreates the NodeUp archive, verifies its detached release checksum signature and prints the two dispatcher SHA-256 values. The checksums can be cached in `.cache/v0.5.15/` (the pinned `UPDATER_VERSION`). A different compression toolchain that changes the archive bytes will fail verification. The site tag binds a security backport to v0.5.8 only. Later releases must include the digest and signature checks themselves.
 
 Compare both hashes with the proposed goal request on a trusted machine. Use the majority multisig procedure in NodeUp's `contract/installer/README.md`. Approve before deployment. An empty `INSTALLER_APP_ID` leaves the registry check off the page. Pin the independently checked network registry ID in the signed tag. The site must never be the sole source of a bootstrap command or registry ID.
 
